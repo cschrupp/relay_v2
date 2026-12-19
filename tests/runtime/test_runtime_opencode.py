@@ -3,9 +3,16 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fake_opencode import IDLE, SESSION, STEP_START, FakeOpenCode
+from fake_opencode import IDLE, PASSWORD, SESSION, STEP_END, STEP_START, FakeOpenCode
 
-from relay.runtime.opencode import OpenCodeClient, OpenCodeError, SessionSpec, Usage, to_event
+from relay.runtime.opencode import (
+    OpenCodeClient,
+    OpenCodeError,
+    SessionSpec,
+    Usage,
+    error_message,
+    translate,
+)
 
 SPEC = SessionSpec(Path("/work/repo"), "implementer", "openrouter", "deepseek/deepseek-v4.1-flash")
 
@@ -25,8 +32,54 @@ def started(fake: FakeOpenCode) -> OpenCodeClient:
     return client
 
 
-def test_health(fake: FakeOpenCode) -> None:
-    client_for(fake).check_health()
+def test_health_returns_the_supported_version(fake: FakeOpenCode) -> None:
+    assert client_for(fake).check_health() == "2.6.4"
+    assert fake.paths() == ["GET /api/info"]
+
+
+@pytest.mark.parametrize("version", ["1.18.23", "2.5.9", "2.7.0", "3.0.0"])
+def test_unsupported_version_says_which_is_running_and_which_are_supported(
+    fake: FakeOpenCode, version: str
+) -> None:
+    fake.version = version
+
+    with pytest.raises(OpenCodeError) as error:
+        client_for(fake).check_health()
+
+    message = str(error.value)
+    assert f"OpenCode {version} is running at http://opencode.test" in message
+    assert "supports OpenCode 2.6.x" in message
+
+
+def test_html_answer_is_not_a_supported_opencode_server(fake: FakeOpenCode) -> None:
+    fake.html_paths = {"/api/info"}
+
+    with pytest.raises(OpenCodeError) as error:
+        client_for(fake).check_health()
+
+    message = str(error.value)
+    assert "this does not look like a supported OpenCode server" in message
+    assert "http://opencode.test/api/info" in message
+
+
+def test_info_without_a_version_is_not_a_supported_opencode_server(fake: FakeOpenCode) -> None:
+    fake.version = ""
+
+    with pytest.raises(OpenCodeError, match="does not look like a supported OpenCode server"):
+        client_for(fake).check_health()
+
+
+def test_password_is_sent_as_basic_auth_and_a_refusal_names_the_variable(
+    fake: FakeOpenCode,
+) -> None:
+    client = OpenCodeClient("http://opencode.test", fake.transport(), password=PASSWORD)
+    client.check_health()
+    assert fake.requests[0].headers["authorization"].startswith("Basic ")
+
+    fake.status_overrides["/api/info"] = 401
+    with pytest.raises(OpenCodeError, match="OPENCODE_SERVER_PASSWORD") as error:
+        client.check_health()
+    assert error.value.status == 401
 
 
 def test_unreachable_server_is_an_opencode_error() -> None:
@@ -46,29 +99,42 @@ def test_each_session_names_its_own_agent_provider_and_model(fake: FakeOpenCode)
     assert client.create_session(SPEC) == SESSION
     assert client.create_session(reviewer) == SESSION
 
-    assert fake.bodies("/session") == [
+    location = {"directory": "/work/repo"}
+    assert fake.bodies("/api/session") == [
         {
             "agent": "implementer",
             "model": {"id": "deepseek/deepseek-v4.1-flash", "providerID": "openrouter"},
+            "location": location,
         },
-        {"agent": "reviewer", "model": {"id": "gpt-6", "providerID": "openai"}},
+        {
+            "agent": "reviewer",
+            "model": {"id": "gpt-6", "providerID": "openai"},
+            "location": location,
+        },
     ]
-    directories = {r.url.params["directory"] for r in fake.requests}
-    assert directories == {"/work/repo"}
+    agent_queries = {
+        r.url.params["location[directory]"] for r in fake.requests if "agent" in r.url.path
+    }
+    assert agent_queries == {"/work/repo"}
+
+
+def test_the_directory_is_resolved_before_its_agents_are_listed(fake: FakeOpenCode) -> None:
+    assert client_for(fake).agents(Path("/work/repo")) == ["build", "implementer", "reviewer"]
+    assert fake.paths() == ["GET /api/location", "GET /api/agent"]
 
 
 def test_unknown_agent_is_rejected_before_creating_a_session(fake: FakeOpenCode) -> None:
     with pytest.raises(OpenCodeError, match="no agent 'implementr'.*implementer"):
         client_for(fake).create_session(SessionSpec(Path("/work/repo"), "implementr", "p", "m"))
 
-    assert fake.bodies("/session") == []
+    assert fake.bodies("/api/session") == []
 
 
 @pytest.mark.parametrize(
     "override",
     [
         {"model": {"id": "other-model", "providerID": "openrouter"}},
-        {"directory": "/elsewhere"},
+        {"location": {"directory": "/elsewhere"}},
         {"agent": "build"},
         {"id": None},
     ],
@@ -83,7 +149,7 @@ def test_session_that_does_not_match_the_request_is_rejected(
 
 
 def test_refused_request_carries_the_status(fake: FakeOpenCode) -> None:
-    fake.status_overrides["/session"] = 401
+    fake.status_overrides["/api/session"] = 401
 
     with pytest.raises(OpenCodeError) as error:
         client_for(fake).create_session(SPEC)
@@ -91,27 +157,26 @@ def test_refused_request_carries_the_status(fake: FakeOpenCode) -> None:
     assert error.value.status == 401
 
 
-def test_prompt_is_sent_after_subscribing_with_agent_and_model(fake: FakeOpenCode) -> None:
+def test_prompt_is_sent_after_subscribing_to_a_session_made_with_agent_and_model(
+    fake: FakeOpenCode,
+) -> None:
     list(started(fake).run(SESSION, "Add drift history"))
 
     paths = fake.paths()
-    assert paths.index("GET /event") < paths.index(f"POST /session/{SESSION}/prompt_async")
-    assert fake.bodies(f"/session/{SESSION}/prompt_async") == [
-        {
-            "agent": "implementer",
-            "model": {"providerID": "openrouter", "modelID": "deepseek/deepseek-v4.1-flash"},
-            "parts": [{"type": "text", "text": "Add drift history"}],
-        }
-    ]
+    assert paths.index("GET /api/event") < paths.index(f"POST /api/session/{SESSION}/prompt")
+    assert fake.bodies(f"/api/session/{SESSION}/prompt") == [{"text": "Add drift history"}]
+    [created] = fake.bodies("/api/session")
+    assert (created["agent"], created["model"]["providerID"]) == ("implementer", "openrouter")
 
 
 def test_run_streams_every_event_until_the_session_is_idle(fake: FakeOpenCode) -> None:
-    tool = (
-        "message.part.updated",
-        {"part": {"type": "tool", "tool": "edit", "state": {"status": "completed"}}},
-    )
-    other = ("message.part.updated", {"sessionID": "ses_other"})
-    fake.event_batches = [[STEP_START, tool, other, IDLE, ("session.status", {})]]
+    named = ("session.tool.input.started", {"id": "call_1", "name": "edit"})
+    called = ("session.tool.called", {"id": "call_1", "input": {"path": "a.py"}})
+    done = ("session.tool.success", {"id": "call_1"})
+    other = ("session.step.started", {"sessionID": "ses_other"})
+    fake.event_batches = [
+        [STEP_START, named, called, done, other, IDLE, ("session.usage.updated", {})]
+    ]
 
     events = list(started(fake).run(SESSION, "go"))
 
@@ -120,6 +185,12 @@ def test_run_streams_every_event_until_the_session_is_idle(fake: FakeOpenCode) -
         "message.part.updated",
         "session.idle",
     ]
+    assert events[1].data["part"] == {
+        "type": "tool",
+        "tool": "edit",
+        "callID": "call_1",
+        "state": {"status": "completed", "input": {"path": "a.py"}},
+    }
 
 
 def test_dropped_stream_reconnects_while_busy(fake: FakeOpenCode) -> None:
@@ -129,8 +200,8 @@ def test_dropped_stream_reconnects_while_busy(fake: FakeOpenCode) -> None:
     events = list(started(fake).run(SESSION, "go"))
 
     assert [e.type for e in events] == ["message.part.updated", "session.idle"]
-    assert fake.paths().count("GET /event") == 2
-    assert len(fake.bodies(f"/session/{SESSION}/prompt_async")) == 1
+    assert fake.paths().count("GET /api/event") == 2
+    assert len(fake.bodies(f"/api/session/{SESSION}/prompt")) == 1
 
 
 def test_missed_idle_is_found_through_the_session_status(fake: FakeOpenCode) -> None:
@@ -142,20 +213,21 @@ def test_missed_idle_is_found_through_the_session_status(fake: FakeOpenCode) -> 
 
 
 def test_error_after_a_step_ends_the_run_with_the_error_event(fake: FakeOpenCode) -> None:
-    error = ("session.error", {"error": {"name": "UnknownError", "data": {"message": "HTTP 400"}}})
+    error = ("session.step.failed", {"error": {"type": "provider", "message": "HTTP 400"}})
     fake.event_batches = [[STEP_START, error, IDLE]]
 
     events = list(started(fake).run(SESSION, "go"))
 
     assert [e.type for e in events][-2:] == ["session.error", "session.idle"]
+    assert error_message(events[-2]) == "HTTP 400"
 
 
 def test_session_idle_without_any_step_is_an_error_with_checks(fake: FakeOpenCode) -> None:
     error = (
-        "session.error",
-        {"error": {"name": "UnknownError", "data": {"message": "Model unavailable"}}},
+        "session.execution.failed",
+        {"error": {"type": "provider.no-route", "message": "Model unavailable"}},
     )
-    fake.event_batches = [[error, IDLE]]
+    fake.event_batches = [[error]]
 
     with pytest.raises(OpenCodeError) as raised:
         list(started(fake).run(SESSION, "go"))
@@ -172,7 +244,7 @@ def test_session_idle_without_any_step_is_an_error_with_checks(fake: FakeOpenCod
 
 def test_quiet_stream_while_busy_keeps_waiting(fake: FakeOpenCode) -> None:
     def timeout_once(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/event" and fake.paths().count("GET /event") == 0:
+        if request.url.path == "/api/event" and fake.paths().count("GET /api/event") == 0:
             fake.requests.append(request)
             raise httpx.ReadTimeout("quiet", request=request)
         return fake.handle(request)
@@ -192,11 +264,11 @@ def test_runs_need_a_session_from_this_client(fake: FakeOpenCode) -> None:
 def test_interrupt(fake: FakeOpenCode) -> None:
     started(fake).interrupt(SESSION)
 
-    assert fake.paths()[-1] == f"POST /session/{SESSION}/abort"
+    assert fake.paths()[-1] == f"POST /api/session/{SESSION}/interrupt"
 
 
 def test_interrupt_of_unknown_session_fails(fake: FakeOpenCode) -> None:
-    fake.status_overrides[f"/session/{SESSION}/abort"] = 404
+    fake.status_overrides[f"/api/session/{SESSION}/interrupt"] = 404
 
     with pytest.raises(OpenCodeError):
         started(fake).interrupt(SESSION)
@@ -223,12 +295,30 @@ def test_usage_without_reported_cost_has_no_source(fake: FakeOpenCode) -> None:
     assert (usage.cost_usd, usage.cost_source) == (None, None)
 
 
-def test_event_frames_decode_type_and_properties() -> None:
-    event = to_event('{"type": "session.idle", "properties": {"sessionID": "ses_1"}}')
+def test_execution_ends_translate_to_idle_and_failures_to_an_error_first() -> None:
+    tools: dict[str, dict[str, object]] = {}
 
-    assert event is not None and (event.type, event.data) == (
-        "session.idle",
-        {"sessionID": "ses_1"},
-    )
-    assert to_event('{"properties": {}}') is None
-    assert to_event("not json") is None
+    assert [e.type for e in translate("session.execution.interrupted", {}, tools)] == [
+        "session.idle"
+    ]
+    failed = translate("session.execution.failed", {"error": {"message": "boom"}}, tools)
+    assert [e.type for e in failed] == ["session.error", "session.idle"]
+    assert error_message(failed[0]) == "boom"
+    assert translate("session.text.delta", {}, tools) == []
+
+
+def test_a_failed_tool_call_is_reported_as_an_error_with_its_name() -> None:
+    tools: dict[str, dict[str, object]] = {}
+    translate("session.tool.input.started", {"id": "c", "name": "bash"}, tools)
+
+    [event] = translate("session.tool.failed", {"id": "c"}, tools)
+
+    assert event.data["part"]["tool"] == "bash"
+    assert event.data["part"]["state"]["status"] == "error"
+    assert tools == {}
+
+
+def test_step_end_is_a_step_finish() -> None:
+    [event] = translate(STEP_END[0], {}, {})
+
+    assert event.data == {"part": {"type": "step-finish"}}

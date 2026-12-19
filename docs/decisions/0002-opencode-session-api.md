@@ -1,7 +1,7 @@
 # 0002 — Drive OpenCode through its session API, not the v2 API
 
 **Date:** 2 November 2026
-**Status:** Accepted
+**Status:** Superseded by 0004 for the endpoints; kept as history
 
 ## Context
 

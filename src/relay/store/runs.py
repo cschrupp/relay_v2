@@ -33,7 +33,11 @@ from relay.domain import (
 )
 from relay.domain.steer import Outcome
 
-MIGRATIONS = ("migrations/001_initial.sql", "migrations/002_decided_by.sql")
+MIGRATIONS = (
+    "migrations/001_initial.sql",
+    "migrations/002_decided_by.sql",
+    "migrations/003_runtime.sql",
+)
 SCHEMA_VERSION = len(MIGRATIONS)
 OUTCOMES: dict[str, Outcome] = {
     "accept": "accepted",
@@ -97,6 +101,7 @@ class StoredRun:
     outcome: RunOutcome | None
     pull_request: str | None
     attempts: tuple[StoredAttempt, ...]
+    runtime: str | None = None
 
     @property
     def attempt_count(self) -> int:
@@ -178,12 +183,19 @@ class RunStore:
                     self.db.execute("ROLLBACK")
                 raise
 
-    def start_run(self, packet: WorkPacket, branch: str, developer: Developer, at: datetime) -> int:
+    def start_run(
+        self,
+        packet: WorkPacket,
+        branch: str,
+        developer: Developer,
+        at: datetime,
+        runtime: str | None = None,
+    ) -> int:
         """Record a new run; `packet.base_sha` must already be the full SHA."""
         with self.transaction() as db:
             cursor = db.execute(
                 "INSERT INTO packet_runs (issue, goal, base_sha, branch, developer_name,"
-                " developer_email, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                " developer_email, started_at, runtime) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     packet.issue,
                     packet.goal,
@@ -192,6 +204,7 @@ class RunStore:
                     developer.name,
                     developer.email,
                     timestamp(at),
+                    runtime,
                 ),
             )
         if cursor.lastrowid is None:
@@ -314,6 +327,7 @@ class RunStore:
             outcome=row["outcome"],
             pull_request=row["pull_request"],
             attempts=self.attempts(row["id"]),
+            runtime=row["runtime"],
         )
 
     def run(self, run_id: int) -> StoredRun:

@@ -194,8 +194,18 @@ def test_schema_is_created_once_and_newer_schemas_are_refused(tmp_path: Path) ->
     RunStore(path).close()
     RunStore(path).close()
     db = sqlite3.connect(path)
-    db.execute("PRAGMA user_version = 3")
+    db.execute("PRAGMA user_version = 4")
     db.close()
 
     with pytest.raises(StoreError, match="newer than this Relay"):
         RunStore(path)
+
+
+def test_the_runtime_that_produced_a_run_is_recorded(tmp_path: Path) -> None:
+    store = RunStore(tmp_path / "runs.sqlite3")
+    with_runtime = store.start_run(PACKET, "a", DEVELOPER, T0, "opencode 2.6.4")
+    without = store.start_run(PACKET, "b", DEVELOPER, T0)
+
+    assert store.run(with_runtime).runtime == "opencode 2.6.4"
+    assert store.run(without).runtime is None
+    store.close()

@@ -173,3 +173,21 @@ def test_relay_runs_lists_runs_and_totals(repo: Path, capsys: pytest.CaptureFixt
         "All 2 runs: 1 accepted, total cost $0.0300; per accepted run: $0.0300 and 0m30s steering"
     )
     assert lines[4] == f"Run store: {store_path(repo)}"
+
+
+def test_the_runtime_is_recorded_on_the_run(repo: Path) -> None:
+    log = RunLog(RunStore(store_path(repo)), DEVELOPER, Clock(), runtime="opencode 2.6.4")
+    try:
+        run_packet(
+            repo,
+            packet(repo),
+            SETTINGS,
+            FakeAgent(FIXED),
+            FakePublisher(),
+            ScriptedConsole("accept"),
+            log=log,
+        )
+    finally:
+        log.store.close()
+
+    assert [run.runtime for run in stored(repo)] == ["opencode 2.6.4"]
