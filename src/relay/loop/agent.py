@@ -1,8 +1,8 @@
 """The agent the loop drives: one session per model, one turn per prompt.
 
-A session's token budget is enforced from the session's own totals (`GET /session/{id}`)
+A session's token budget is enforced from the session's own totals (`GET /api/session/{id}`)
 after every finished step, never by adding up step events: the event stream has no
-replay, so a dropped connection would lose steps (docs/decisions/0002).
+replay, so a dropped connection would lose steps (docs/decisions/0004).
 """
 
 from collections import Counter
@@ -87,7 +87,8 @@ class OpenCodeAgent:
                 seen.add(str(part.get("callID")))
                 tool = str(part.get("tool"))
                 tools[tool] += 1
-                path = as_object(state.get("input")).get("filePath")
+                call = as_object(state.get("input"))
+                path = call.get("filePath") or call.get("path")
                 if (
                     tool in FILE_TOOLS
                     and isinstance(path, str)

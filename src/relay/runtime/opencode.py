@@ -1,18 +1,25 @@
-"""Drive one OpenCode agent session over OpenCode's session HTTP API.
+"""Drive one OpenCode agent session over OpenCode 2.6's HTTP API (docs/decisions/0004).
 
-This is the API `opencode run` uses (`/session`, `/session/{id}/prompt_async`, `/event`).
-OpenCode 1.18 also has a v2 API (`/api/session`), but its runner only sees providers in
-the v2 model registry, so models from providers you signed in to (OpenRouter, for
-example) fail there with "Model unavailable" while the CLI runs them fine.
+Endpoints, all under `/api` and all behind HTTP basic auth (user `opencode`, password
+`OPENCODE_SERVER_PASSWORD`): `GET /info` (version), `GET /location` and `GET /agent`,
+`POST /session`, `POST /session/{id}/prompt`, `GET /event`, `GET /session/active`,
+`POST /session/{id}/interrupt` and `GET /session/{id}` (tokens and cost). Its model
+registry includes the providers you signed in to (OpenRouter), unlike OpenCode 1.18's
+v2 API.
 
-Each session names its OpenCode agent (the role) and its provider and model explicitly.
-A turn subscribes to the directory's event stream, admits the prompt, yields the
-session's events and ends at `session.idle`. If the stream goes quiet, the session's
-status decides whether to keep waiting. Usage is the session's cumulative tokens and
-the cost OpenCode reports.
+Each session names its OpenCode agent (the role) and its provider and model when it is
+created. A turn subscribes to the event stream, admits the prompt, yields the session's
+events and ends when the execution does. If the stream goes quiet, `GET /session/active`
+decides whether to keep waiting. Usage is the session's cumulative tokens and the cost
+OpenCode reports.
+
+The loop sees events in a small vocabulary of Relay's own (`message.part.updated` with a
+step or tool part, `session.error`, `session.idle`); `translate` is the only place that
+knows OpenCode's event names.
 """
 
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal
@@ -26,7 +33,12 @@ from relay.runtime.sse import parse_sse
 
 DEFAULT_IDLE_CHECK_SECONDS = 30.0
 REQUEST_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
-BUSY_STATES = frozenset({"busy", "retry"})
+SUPPORTED_SERIES = (2, 6)
+SUPPORTED = f"{SUPPORTED_SERIES[0]}.{SUPPORTED_SERIES[1]}.x"
+DEFAULT_USERNAME = "opencode"
+FINISHED = frozenset(
+    {"session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"}
+)
 
 CostSource = Literal["runtime"]
 
@@ -80,8 +92,8 @@ def as_count(value: object) -> int:
     return int(value) if isinstance(value, int | float) and not isinstance(value, bool) else 0
 
 
-def to_event(text: str) -> SessionEvent | None:
-    """Decode one `{type, properties}` frame; anything else is skipped."""
+def decode(text: str) -> tuple[str, dict[str, Any]] | None:
+    """Decode one `{type, data}` frame; anything else is skipped."""
     try:
         payload = as_object(json.loads(text))
     except json.JSONDecodeError:
@@ -89,16 +101,42 @@ def to_event(text: str) -> SessionEvent | None:
     kind = payload.get("type")
     if not isinstance(kind, str):
         return None
-    return SessionEvent(kind, as_object(payload.get("properties")))
+    return kind, as_object(payload.get("data"))
 
 
-def event_session(event: SessionEvent) -> str | None:
-    info, part = as_object(event.data.get("info")), as_object(event.data.get("part"))
-    for container in (event.data, info, part):
-        session = container.get("sessionID")
-        if isinstance(session, str):
-            return session
-    return None
+def failure(data: dict[str, Any]) -> SessionEvent:
+    """A `session.error` from a failed step or execution: its structured error's message."""
+    error = as_object(data.get("error"))
+    message = {"data": {"message": error.get("message")}, "name": error.get("type")}
+    return SessionEvent("session.error", {"error": message})
+
+
+def translate(
+    kind: str, data: dict[str, Any], tools: dict[str, dict[str, Any]]
+) -> list[SessionEvent]:
+    """Relay's events for one OpenCode event. `tools` remembers each call's name and input."""
+    call_id = str(data.get("id"))
+    if kind == "session.step.started":
+        return [SessionEvent("message.part.updated", {"part": {"type": "step-start"}})]
+    if kind == "session.step.ended":
+        return [SessionEvent("message.part.updated", {"part": {"type": "step-finish"}})]
+    if kind == "session.tool.input.started":
+        tools[call_id] = {"tool": data.get("name"), "input": {}}
+    elif kind == "session.tool.called":
+        tools.setdefault(call_id, {})["input"] = as_object(data.get("input"))
+    elif kind in ("session.tool.success", "session.tool.failed"):
+        call = tools.pop(call_id, {})
+        status = "completed" if kind == "session.tool.success" else "error"
+        state = {"status": status, "input": call.get("input", {})}
+        part = {"type": "tool", "tool": call.get("tool"), "callID": call_id, "state": state}
+        return [SessionEvent("message.part.updated", {"part": part})]
+    elif kind == "session.step.failed":
+        return [failure(data)]
+    elif kind == "session.execution.failed":
+        return [failure(data), SessionEvent("session.idle", {})]
+    elif kind in FINISHED:
+        return [SessionEvent("session.idle", {})]
+    return []
 
 
 def error_message(event: SessionEvent) -> str:
@@ -151,8 +189,12 @@ class OpenCodeClient:
         base_url: str,
         transport: httpx.BaseTransport | None = None,
         idle_check_seconds: float = DEFAULT_IDLE_CHECK_SECONDS,
+        password: str | None = None,
     ) -> None:
-        self.http = httpx.Client(base_url=base_url, transport=transport, timeout=REQUEST_TIMEOUT)
+        auth = httpx.BasicAuth(DEFAULT_USERNAME, password) if password is not None else None
+        self.http = httpx.Client(
+            base_url=base_url, transport=transport, timeout=REQUEST_TIMEOUT, auth=auth
+        )
         self.idle_check_seconds = idle_check_seconds
         self.sessions: dict[str, SessionSpec] = {}
 
@@ -160,32 +202,65 @@ class OpenCodeClient:
         self.http.close()
 
     def request(
-        self, method: str, path: str, directory: Path, body: object = None, expect: int = 200
-    ) -> httpx.Response:
-        params = {"directory": str(directory)}
+        self,
+        method: str,
+        path: str,
+        query: dict[str, str] | None = None,
+        body: object = None,
+    ) -> object:
+        """Send one request under `/api` and return the decoded JSON answer."""
         try:
-            response = self.http.request(method, path, params=params, json=body)
+            response = self.http.request(method, f"/api{path}", params=query, json=body)
         except httpx.HTTPError as error:
             raise OpenCodeError(f"{method} {path} failed: {error}") from error
-        if response.status_code != expect:
-            message = f"{method} {path} returned {response.status_code}: {response.text[:200]}"
-            raise OpenCodeError(message, response.status_code)
-        return response
-
-    def check_health(self) -> None:
+        if response.status_code == 401:
+            raise OpenCodeError(
+                f"OpenCode at {self.http.base_url} needs a password, or refused the one given: set"
+                " OPENCODE_SERVER_PASSWORD to the one the server printed or was started with",
+                401,
+            )
         try:
-            payload = as_object(self.http.get("/global/health").json())
-        except (httpx.HTTPError, ValueError) as error:
-            raise OpenCodeError(f"GET /global/health failed: {error}") from error
-        if payload.get("healthy") is not True:
-            raise OpenCodeError(f"OpenCode reports itself unhealthy: {payload}")
+            payload: object = response.json()
+        except ValueError as error:
+            raise OpenCodeError(
+                f"this does not look like a supported OpenCode server: {method} {response.url}"
+                f" answered {response.status_code} without JSON"
+                f" (Relay supports OpenCode {SUPPORTED})"
+            ) from error
+        if response.status_code != 200:
+            message = f"{method} {path} returned {response.status_code}: {str(payload)[:200]}"
+            raise OpenCodeError(message, response.status_code)
+        return payload
+
+    def check_health(self) -> str:
+        """Check this is a supported OpenCode and return its version, e.g. "2.6.4"."""
+        version = as_object(self.request("GET", "/info")).get("version")
+        found = re.match(r"(\d+)\.(\d+)\.", version) if isinstance(version, str) else None
+        if found is None:
+            raise OpenCodeError(
+                f"this does not look like a supported OpenCode server: {self.http.base_url}"
+                f"/api/info has no version (Relay supports OpenCode {SUPPORTED})"
+            )
+        if (int(found[1]), int(found[2])) != SUPPORTED_SERIES:
+            raise OpenCodeError(
+                f"OpenCode {version} is running at {self.http.base_url}; Relay supports"
+                f" OpenCode {SUPPORTED}"
+            )
+        return str(version)
 
     def agents(self, directory: Path) -> list[str]:
-        """Agents OpenCode knows for a directory, including the project's own."""
-        rows: object = self.request("GET", "/agent", directory).json()
+        """Agents OpenCode knows for a directory, including the project's own.
+
+        The server loads a directory lazily: until it is resolved with `GET /location`,
+        `GET /agent` answers an empty list.
+        """
+        query = {"location[directory]": str(directory)}
+        self.request("GET", "/location", query)
+        payload = self.request("GET", "/agent", query)
+        rows = as_object(payload).get("data")
         if not isinstance(rows, list):
             return []
-        return [str(as_object(row).get("name")) for row in cast(list[object], rows)]
+        return [str(as_object(row).get("id")) for row in cast(list[object], rows)]
 
     def create_session(self, spec: SessionSpec) -> str:
         """Create a session with the spec's agent, provider and model; return its id.
@@ -198,11 +273,15 @@ class OpenCodeClient:
             raise OpenCodeError(
                 f"OpenCode has no agent {spec.agent!r} here (available: {available})"
             )
-        body = {"agent": spec.agent, "model": {"id": spec.model, "providerID": spec.provider}}
-        session = as_object(self.request("POST", "/session", spec.directory, body).json())
+        body = {
+            "agent": spec.agent,
+            "model": {"id": spec.model, "providerID": spec.provider},
+            "location": {"directory": str(spec.directory)},
+        }
+        session = as_object(as_object(self.request("POST", "/session", body=body)).get("data"))
         model = as_object(session.get("model"))
         confirmed = (
-            session.get("directory") == str(spec.directory)
+            as_object(session.get("location")).get("directory") == str(spec.directory)
             and session.get("agent") == spec.agent
             and (model.get("providerID"), model.get("id")) == (spec.provider, spec.model)
         )
@@ -218,36 +297,34 @@ class OpenCodeClient:
         return self.sessions[session]
 
     def prompt(self, session: str, text: str) -> None:
-        spec = self.spec_for(session)
-        body = {
-            "agent": spec.agent,
-            "model": {"providerID": spec.provider, "modelID": spec.model},
-            "parts": [{"type": "text", "text": text}],
-        }
-        path = f"/session/{quote(session, safe='')}/prompt_async"
-        self.request("POST", path, spec.directory, body, expect=204)
+        self.spec_for(session)
+        self.request("POST", f"/session/{quote(session, safe='')}/prompt", body={"text": text})
 
     def is_busy(self, session: str) -> bool:
-        directory = self.spec_for(session).directory
-        statuses = as_object(self.request("GET", "/session/status", directory).json())
-        return as_object(statuses.get(session)).get("type") in BUSY_STATES
+        self.spec_for(session)
+        active = as_object(as_object(self.request("GET", "/session/active")).get("data"))
+        return session in active
 
-    def stream(self, session: str, prompt: str | None) -> Iterator[SessionEvent]:
+    def stream(
+        self, session: str, prompt: str | None, tools: dict[str, dict[str, Any]]
+    ) -> Iterator[SessionEvent]:
         """The session's events from one connection; sends the prompt once subscribed."""
-        params = {"directory": str(self.spec_for(session).directory)}
+        self.spec_for(session)
         timeout = httpx.Timeout(10.0, read=self.idle_check_seconds)
         try:
-            with self.http.stream("GET", "/event", params=params, timeout=timeout) as response:
+            with self.http.stream("GET", "/api/event", timeout=timeout) as response:
                 if response.status_code != 200:
                     raise OpenCodeError(f"GET /event returned {response.status_code}")
                 if prompt is not None:
                     self.prompt(session, prompt)
                 for frame in parse_sse(response.iter_lines()):
-                    event = to_event(frame.data)
-                    if event is not None and event_session(event) == session:
-                        yield event
-                        if event.type == "session.idle":
-                            return
+                    decoded = decode(frame.data)
+                    if decoded is None or decoded[1].get("sessionID") != session:
+                        continue
+                    events = translate(decoded[0], decoded[1], tools)
+                    yield from events
+                    if any(event.type == "session.idle" for event in events):
+                        return
         except httpx.ReadTimeout:
             return
         except httpx.HTTPError as error:
@@ -257,8 +334,9 @@ class OpenCodeClient:
         """Admit a prompt and yield the session's events until it is idle again."""
         pending: str | None = prompt
         stepped, error, idle = False, None, False
+        tools: dict[str, dict[str, Any]] = {}
         while not idle:
-            for event in self.stream(session, pending):
+            for event in self.stream(session, pending, tools):
                 stepped = stepped or is_step_start(event)
                 if event.type == "session.error":
                     error = error_message(event)
@@ -270,11 +348,11 @@ class OpenCodeClient:
             raise no_step_error(self.spec_for(session), error)
 
     def interrupt(self, session: str) -> None:
-        """Abort the session's running turn; a no-op when it is idle."""
-        path = f"/session/{quote(session, safe='')}/abort"
-        self.request("POST", path, self.spec_for(session).directory)
+        """Interrupt the session's running turn; a no-op when it is idle."""
+        self.spec_for(session)
+        self.request("POST", f"/session/{quote(session, safe='')}/interrupt")
 
     def usage(self, session: str) -> Usage:
-        path = f"/session/{quote(session, safe='')}"
-        payload = self.request("GET", path, self.spec_for(session).directory).json()
-        return usage_from(as_object(payload))
+        self.spec_for(session)
+        payload = self.request("GET", f"/session/{quote(session, safe='')}")
+        return usage_from(as_object(as_object(payload).get("data")))

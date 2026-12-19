@@ -52,6 +52,7 @@ class RunLog:
     developer: Developer
     clock: Callable[[], datetime] = now
     run_id: int | None = None
+    runtime: str | None = None
 
     def current(self) -> int:
         if self.run_id is None:
@@ -59,7 +60,9 @@ class RunLog:
         return self.run_id
 
     def start(self, packet: WorkPacket, branch: str) -> None:
-        self.run_id = self.store.start_run(packet, branch, self.developer, self.clock())
+        self.run_id = self.store.start_run(
+            packet, branch, self.developer, self.clock(), self.runtime
+        )
 
     def attempt(self, number: int, record: RunRecord, card: DriftCard) -> None:
         self.store.record_attempt(self.current(), number, record, card, self.clock())

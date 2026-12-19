@@ -7,6 +7,7 @@ fixes one model instead (retries, no escalation); `--no-cascade` sends every car
 """
 
 import argparse
+import os
 from pathlib import Path
 
 from relay.domain import ModelsError, PacketError, WorkPacket, load_work_packet
@@ -21,6 +22,7 @@ from relay.runtime.opencode import OpenCodeClient, OpenCodeError
 from relay.store.runs import RunStore, StoreError
 
 DEFAULT_OPENCODE = "http://127.0.0.1:4096"
+PASSWORD_VARIABLE = "OPENCODE_SERVER_PASSWORD"
 
 
 def provider_and_model(text: str) -> tuple[str, str]:
@@ -44,7 +46,11 @@ def add_run_arguments(run: argparse.ArgumentParser) -> None:
         help="no automatic retry or escalation: every card comes to you",
     )
     run.add_argument("--agent", help="OpenCode agent (default: the packet's role)")
-    run.add_argument("--opencode", default=DEFAULT_OPENCODE, help="OpenCode server URL")
+    run.add_argument(
+        "--opencode",
+        default=DEFAULT_OPENCODE,
+        help="OpenCode server URL (password: $OPENCODE_SERVER_PASSWORD)",
+    )
 
 
 def run_command(args: argparse.Namespace) -> tuple[str, int]:
@@ -87,8 +93,9 @@ def steer_packet(args: argparse.Namespace, console: Console, path: Path) -> str:
     settings, cascade = choose_models(args, packet)
     developer = developer_identity(args.repo)
     store = RunStore(path)
-    client = OpenCodeClient(args.opencode)
+    client = OpenCodeClient(args.opencode, password=os.environ.get(PASSWORD_VARIABLE))
     try:
+        runtime = f"opencode {client.check_health()}"
         result = run_packet(
             args.repo,
             packet,
@@ -97,7 +104,7 @@ def steer_packet(args: argparse.Namespace, console: Console, path: Path) -> str:
             GitHubPublisher(),
             console,
             lambda number: issue_title(args.repo, number),
-            RunLog(store, developer),
+            RunLog(store, developer, runtime=runtime),
             cascade,
         )
     finally:
