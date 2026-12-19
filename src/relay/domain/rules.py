@@ -4,6 +4,8 @@ Defined so far:
 - `max_branches`: how many branches besides the default one may exist. When absent,
   the budget is the number of open pull requests plus `BRANCH_ALLOWANCE`.
 - `rules`: rules the developer made while steering (`relay run`, "rule <spec>").
+- `layout`: gitignore-style patterns for where files may exist; a file a change adds that
+  matches none is a `stray_file` finding. When absent, nothing is checked.
 
 `relay run` (#8) extends this schema with the rules the developer makes while steering.
 """
@@ -11,7 +13,7 @@ Defined so far:
 from typing import Annotated
 
 import yaml
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, field_validator
 
 from relay.domain.base import Frozen, Text
 
@@ -32,6 +34,14 @@ class RuleNote(Frozen):
 class Rules(Frozen):
     max_branches: Annotated[int, Field(ge=0)] | None = None
     rules: tuple[RuleNote, ...] = ()
+    layout: tuple[Text, ...] | None = None
+
+    @field_validator("layout")
+    @classmethod
+    def layout_has_no_negation(cls, patterns: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        if patterns is not None and any(pattern.startswith("!") for pattern in patterns):
+            raise ValueError("layout patterns cannot be negated")
+        return patterns
 
     def branch_budget(self, open_pull_requests: int | None) -> int | None:
         """The branch budget, or None when it depends on an unknown open PR count."""

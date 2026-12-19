@@ -2,7 +2,8 @@
 
 Findings, in card order: new import cycles, layer violations against the base
 commit's `.importlinter`, functions over budget (new or grown), net lines against the
-packet's estimate, files outside the allowed paths, new dependencies in
+packet's estimate, files outside the allowed paths, added files that match none of the
+base commit's `layout` patterns in `.relay/rules.yaml`, new dependencies in
 `pyproject.toml`, existing test files edited or deleted, and rule files changed
 (`.importlinter`, anything under `.relay/`).
 
@@ -16,8 +17,17 @@ else, is a warning for the developer to judge.
 import configparser
 from pathlib import Path
 
-from relay.domain import DriftCard, DriftFinding, LineEstimate, NetLines, WorkPacket
+from relay.domain import (
+    DriftCard,
+    DriftFinding,
+    LineEstimate,
+    NetLines,
+    RulesError,
+    WorkPacket,
+    parse_rules,
+)
 from relay.domain.card import Severity
+from relay.domain.rules import RULES_PATH
 from relay.drift.dependencies import declared_dependencies
 from relay.drift.git import Change, diff_changes, read_optional, resolve_commit
 from relay.drift.layers import Contracts, layer_violations, parse_contracts
@@ -96,6 +106,26 @@ def scope_findings(changes: list[Change], allowed: tuple[str, ...]) -> list[Drif
         )
         for change in changes
         if not path_allowed(change.path, allowed)
+    ]
+
+
+def layout_findings(repo: Path, base: str, changes: list[Change]) -> list[DriftFinding]:
+    """Warn for each added file that matches no pattern of the base commit's `layout`."""
+    try:
+        layout = parse_rules(read_optional(repo, base, RULES_PATH)).layout
+    except RulesError as error:
+        message = f"layout not checked: {error}"
+        return [DriftFinding(kind="unsupported_rule", message=message, path=RULES_PATH)]
+    if layout is None:
+        return []
+    return [
+        DriftFinding(
+            kind="stray_file",
+            message=f"{change.path} matches no layout pattern",
+            path=change.path,
+        )
+        for change in changes
+        if change.status == "A" and not path_allowed(change.path, layout)
     ]
 
 
@@ -210,6 +240,7 @@ def build_card(
         *function_findings(before, after),
         *line_findings(actual, packet.expected_lines),
         *scope_findings(changes, packet.allowed_paths),
+        *layout_findings(repo, base, changes),
         *dependency_findings(repo, base, result),
         *test_findings(changes),
         *rule_findings(changes),

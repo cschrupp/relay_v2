@@ -4,9 +4,12 @@ The branch is `relay/<issue>-<slug>`; the worktree lives under the repository's 
 directory (`relay-worktrees/`), so it never shows up in the developer's `git status`.
 Redirects and retries commit to the same branch. A packet that already has a branch is
 refused rather than reused: finish it, or remove it with `relay tidy`.
+The worktree's `.relay-scratch/` holds the agent's temporary files. It ignores itself, so
+it is never committed, and it is removed with the worktree.
 """
 
 import re
+import shutil
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +21,7 @@ from relay.drift.report import is_test_path
 
 SLUG_LENGTH = 30
 WORKTREE_DIRECTORY = "relay-worktrees"
+SCRATCH_DIRECTORY = ".relay-scratch"
 WRITE_BITS = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
 
 
@@ -70,7 +74,19 @@ def open_workspace(repo: Path, packet: WorkPacket) -> Workspace:
         raise WorkspaceError(f"branch {branch} already exists; finish it or remove it first")
     path = worktree_path(repo, branch)
     run_git(repo, "worktree", "add", "-q", "-b", branch, str(path), base)
+    make_scratch(path)
     return Workspace(repo, path, branch, base)
+
+
+def make_scratch(worktree: Path) -> None:
+    """Create the scratch directory; its own `.gitignore` keeps all of it out of git."""
+    scratch = worktree / SCRATCH_DIRECTORY
+    scratch.mkdir(exist_ok=True)
+    (scratch / ".gitignore").write_text("*\n", encoding="utf-8")
+
+
+def remove_scratch(worktree: Path) -> None:
+    shutil.rmtree(worktree / SCRATCH_DIRECTORY, ignore_errors=True)
 
 
 def commit_attempt(workspace: Workspace, message: str) -> str:
@@ -111,6 +127,7 @@ def has_work(workspace: Workspace) -> bool:
 
 def close_workspace(workspace: Workspace, keep_branch: bool) -> None:
     """Remove the worktree; delete the branch too unless it is kept for a pull request."""
+    remove_scratch(workspace.path)
     run_git(workspace.repo, "worktree", "remove", "--force", str(workspace.path))
     if not keep_branch:
         run_git(workspace.repo, "branch", "-q", "-D", workspace.branch)
@@ -121,6 +138,7 @@ def discard_packet(repo: Path, branch: str, keep_branch: bool = False) -> list[s
     removed: list[str] = []
     path = worktree_path(repo, branch)
     if path.exists():
+        remove_scratch(path)
         run_git(repo, "worktree", "remove", "--force", str(path))
         removed.append(f"worktree {path}")
     run_git(repo, "worktree", "prune")

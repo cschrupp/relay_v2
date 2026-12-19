@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from relay.domain import DriftCard, WorkPacket
 from relay.loop.checks import CheckResult
+from relay.loop.workspace import SCRATCH_DIRECTORY
 
 TITLE_LENGTH = 70
 CLAUSE_END = re.compile(r":\s|\.\s|;\s|\n|\.$")
@@ -65,7 +66,9 @@ def initial_prompt(packet: WorkPacket) -> str:
         f"Aim for about {packet.expected_lines.source} net lines of source and "
         f"{packet.expected_lines.tests} of tests.\n"
         "Do not edit existing tests or rule files (.importlinter, .relay/); they are "
-        "read-only. Do not add dependencies.\n\n"
+        "read-only. Do not add dependencies.\n"
+        f"Put temporary files in {SCRATCH_DIRECTORY}/ at the root of the worktree; it is "
+        "never committed.\n\n"
         f"The work is accepted when these pass:\n{commands}\n"
     )
 
