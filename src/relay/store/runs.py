@@ -38,9 +38,12 @@ MIGRATIONS = (
     "migrations/002_decided_by.sql",
     "migrations/003_runtime.sql",
     "migrations/004_token_kinds.sql",
-    "migrations/005_run_configuration.sql",
 )
 SCHEMA_VERSION = len(MIGRATIONS)
+# The run-configuration columns, in their own migration file but applied in place: any
+# store missing them gains them, including one already at SCHEMA_VERSION, which never
+# re-runs an earlier migration and so would stay without them.
+RUN_CONFIGURATION = "migrations/005_run_configuration.sql"
 OUTCOMES: dict[str, Outcome] = {
     "accept": "accepted",
     "redirect": "redirected",
@@ -187,6 +190,19 @@ class RunStore:
                 if self.db.in_transaction:
                     self.db.execute("ROLLBACK")
                 raise
+        self.ensure_run_configuration()
+
+    def ensure_run_configuration(self) -> None:
+        """Add the run-configuration columns to a store that predates them.
+
+        Runs at every version, not as a numbered migration, so a store already at the
+        current version gains them instead of staying without them.
+        """
+        columns = {row["name"] for row in self.db.execute("PRAGMA table_info(packet_runs)")}
+        if "model_source" in columns:
+            return
+        script = resources.files("relay.store").joinpath(RUN_CONFIGURATION).read_text("utf-8")
+        self.db.executescript(script)
 
     def start_run(
         self,

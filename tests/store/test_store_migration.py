@@ -28,6 +28,6 @@ def test_a_version_1_store_is_migrated_and_keeps_its_decisions(tmp_path: Path) -
     version = store.db.execute("PRAGMA user_version").fetchone()[0]
     store.close()
 
-    assert version == SCHEMA_VERSION == 5
+    assert version == SCHEMA_VERSION == 4
     assert [(d.decision.kind, d.by) for d in attempt.decisions] == [("reject", "developer")]
     assert attempt.steering_seconds == 30

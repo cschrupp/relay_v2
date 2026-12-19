@@ -63,3 +63,26 @@ def test_a_version_2_store_migrates_with_an_unknown_configuration(tmp_path: Path
 
     assert version == SCHEMA_VERSION
     assert (run.model_source, run.cascade) == (None, None)
+
+
+def test_a_store_already_at_the_current_version_gains_the_columns(tmp_path: Path) -> None:
+    path = tmp_path / "runs.sqlite"
+    db = sqlite3.connect(path)
+    for name in ("001_initial", "002_decided_by", "003_runtime", "004_token_kinds"):
+        script = resources.files("relay.store").joinpath(f"migrations/{name}.sql")
+        db.executescript(script.read_text("utf-8"))
+    db.executescript(
+        "PRAGMA user_version = 4;"
+        "INSERT INTO packet_runs (id, goal, base_sha, branch, developer_name, developer_email,"
+        f" started_at) VALUES (1, 'g', '{'a' * 40}', 'b', 'Dev', 'dev@example.com',"
+        " '2026-11-02T06:00:00+00:00');"
+    )
+    db.close()
+
+    store = RunStore(path)
+    columns = {row["name"] for row in store.db.execute("PRAGMA table_info(packet_runs)")}
+    [run] = store.runs()
+    store.close()
+
+    assert {"model_source", "cascade"} <= columns
+    assert (run.model_source, run.cascade) == (None, None)

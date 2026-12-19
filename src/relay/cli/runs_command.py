@@ -77,10 +77,16 @@ def configuration_text(run: StoredRun) -> str:
 
 
 def configuration_lines(runs: list[StoredRun]) -> list[str]:
-    """One totals line per configuration present, oldest runs under `unknown`."""
+    """One totals line per configuration, the runs from before Relay kept it under `unknown`.
+
+    A store with nothing but `unknown` runs (all recorded before this change) prints no
+    line: there is no known configuration to break down, only the overall totals.
+    """
     groups: dict[str, list[StoredRun]] = {}
     for run in runs:
         groups.setdefault(configuration_text(run), []).append(run)
+    if "unknown" in groups and len(groups) == 1:
+        return []
     return [
         f"{label}: {len(group)} run{'s' if len(group) != 1 else ''}, {summary(group)}"
         for label, group in sorted(groups.items())

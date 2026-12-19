@@ -168,15 +168,11 @@ def test_relay_runs_lists_runs_and_totals(repo: Path, capsys: pytest.CaptureFixt
         "0m20s",
         "anthropic/claude-sonnet-5-5",
     ]
-    assert len(lines) == 6
+    assert len(lines) == 5
     assert lines[3] == (
         "All 2 runs: 1 accepted, total cost $0.0300; per accepted run: $0.0300 and 0m30s steering"
     )
-    assert lines[4] == (
-        "unknown: 2 runs, 1 accepted, total cost $0.0300;"
-        " per accepted run: $0.0300 and 0m30s steering"
-    )
-    assert lines[5] == f"Run store: {store_path(repo)}"
+    assert lines[4] == f"Run store: {store_path(repo)}"
 
 
 def test_the_runtime_is_recorded_on_the_run(repo: Path) -> None:
