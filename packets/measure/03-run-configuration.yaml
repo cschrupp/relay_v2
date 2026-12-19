@@ -27,5 +27,6 @@ acceptance_commands:
   - uv run python tools/check_function_size.py
   - uv run pytest
 token_budget: 500000
+cost_budget_usd: 1.00
 role: implementer
 tier: cheap
