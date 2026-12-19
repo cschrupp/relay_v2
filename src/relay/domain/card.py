@@ -12,6 +12,7 @@ FindingKind = Literal[
     "oversized_function",
     "net_lines",
     "outside_scope",
+    "stray_file",
     "new_dependency",
     "edited_test",
     "edited_rule",
