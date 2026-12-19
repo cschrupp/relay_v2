@@ -2,7 +2,9 @@
 
 Totals cover every run in the store, not only the listed ones. Cost and steering time
 per accepted run divide everything spent (including rejected and failed runs) by the
-number of accepted runs: what one accepted change really cost.
+number of accepted runs: what one accepted change really cost. One totals line per
+configuration (routed or fixed, cascade on or off) separates the runs a measurement
+phase compares; runs recorded before Relay kept the configuration show as `unknown`.
 """
 
 import argparse
@@ -45,27 +47,52 @@ def run_line(run: StoredRun) -> str:
     )
 
 
-def totals_line(runs: list[StoredRun]) -> str:
+def summary(runs: list[StoredRun]) -> str:
+    """`<n> accepted, total cost ...; per accepted run: ...` for a set of runs."""
     accepted = sum(1 for run in runs if run.outcome == "accepted")
     known = [run.cost_usd for run in runs if run.cost_usd is not None]
     cost = sum(known, Decimal(0))
     unknown = len(runs) - len(known)
-    line = f"All {len(runs)} runs: {accepted} accepted, total cost {money(cost)}"
+    text = f"{accepted} accepted, total cost {money(cost)}"
     if unknown:
-        line += f" ({unknown} with unknown cost, not included)"
+        text += f" ({unknown} with unknown cost, not included)"
     if accepted:
         steering = sum(run.steering_seconds for run in runs)
-        line += (
+        text += (
             f"; per accepted run: {money(cost / accepted)}"
             f" and {duration(steering / accepted)} steering"
         )
-    return line
+    return text
+
+
+def totals_line(runs: list[StoredRun]) -> str:
+    return f"All {len(runs)} runs: {summary(runs)}"
+
+
+def configuration_text(run: StoredRun) -> str:
+    """The run's configuration; `unknown` for a run recorded before Relay kept it."""
+    if run.model_source is None or run.cascade is None:
+        return "unknown"
+    return f"{run.model_source}, cascade {'on' if run.cascade else 'off'}"
+
+
+def configuration_lines(runs: list[StoredRun]) -> list[str]:
+    """One totals line per configuration present, oldest runs under `unknown`."""
+    groups: dict[str, list[StoredRun]] = {}
+    for run in runs:
+        groups.setdefault(configuration_text(run), []).append(run)
+    return [
+        f"{label}: {len(group)} run{'s' if len(group) != 1 else ''}, {summary(group)}"
+        for label, group in sorted(groups.items())
+    ]
 
 
 def format_runs(listed: list[StoredRun], every: list[StoredRun]) -> str:
     if not every:
         return "No runs recorded yet."
-    return "\n".join([HEADER, *(run_line(run) for run in listed), "", totals_line(every)])
+    lines = [HEADER, *(run_line(run) for run in listed), "", totals_line(every)]
+    lines += configuration_lines(every)
+    return "\n".join(lines)
 
 
 def runs_command(args: argparse.Namespace) -> tuple[str, int]:
