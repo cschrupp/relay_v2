@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import FixtureRepo
 
+from conftest import FixtureRepo
 from relay.cli.main import main
 
 PACKET = (
