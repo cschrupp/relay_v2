@@ -9,10 +9,11 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
+from relay.cli.card_command import add_card_arguments, card_command
 from relay.cli.format import format_history, format_hygiene, format_report, format_tidy
 from relay.cli.run_command import add_run_arguments, run_command
 from relay.cli.runs_command import add_runs_arguments, runs_command
-from relay.domain import RulesError, parse_rules
+from relay.domain import PacketError, RulesError, parse_rules
 from relay.domain.rules import RULES_PATH
 from relay.drift.git import GitError, read_optional
 from relay.drift.history import DEFAULT_EVERY, build_history
@@ -54,6 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
     history.add_argument(
         "--every", type=positive_int, default=DEFAULT_EVERY, help="sample every Nth commit"
     )
+    card = drift_commands.add_parser("card", help="one commit's drift card against a packet")
+    add_card_arguments(card)
     tidy = commands.add_parser("tidy", help="list branches that can be deleted, and why")
     tidy.add_argument("repo", type=Path, help="path to a git repository")
     tidy.add_argument("--apply", action="store_true", help="archive and delete them")
@@ -107,6 +110,8 @@ def run(args: argparse.Namespace) -> tuple[str, int]:
         return run_command(args)
     if args.command == "runs":
         return runs_command(args)
+    if args.drift_command == "card":
+        return card_command(args)
     if args.drift_command == "history":
         history = build_history(args.repo, args.rev, args.root, args.budget, args.every)
         return (json.dumps(asdict(history), indent=2) if args.json else format_history(history)), 0
@@ -117,7 +122,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         output, code = run(args)
-    except (GitError, DriftError, RulesError) as error:
+    except (GitError, DriftError, RulesError, PacketError) as error:
         print(f"relay: {error}", file=sys.stderr)
         return 2
     print(output)
