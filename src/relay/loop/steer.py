@@ -41,6 +41,7 @@ from relay.loop.cascade import (
     escalation_prompt,
     next_step,
     retry_prompt,
+    retry_reason,
 )
 from relay.loop.checks import CheckResult, run_checks
 from relay.loop.decide import Console, decide, unrecorded
@@ -242,6 +243,7 @@ class Shown:
     failing: str | None
     record: RunRecord
     usage: Usage
+    retry: str | None = None
 
     @property
     def needs_reason(self) -> bool:
@@ -293,12 +295,18 @@ def show_attempt(run: Steering, number: int, prompt: str) -> Shown:
     )
     if run.log is not None:
         run.log.attempt(number, record, card)
-    return Shown(card, card_text, failing_reason(card, checks), record, usage)
+    failing = failing_reason(card, checks)
+    return Shown(card, card_text, failing, record, usage, retry_reason(card, checks))
 
 
 def automatic_step(run: Steering, shown: Shown) -> Step | None:
     """The cascade's step for this attempt, or None when the developer decides."""
     if run.cascade is None or shown.failing is None:
+        return None
+    if shown.retry is None:
+        run.console.show(
+            "Relay: edited tests or rules need your judgment, not a retry; you decide."
+        )
         return None
     step = next_step(run.cascade, run.state)
     spent = run.budget_spent(shown)
@@ -310,7 +318,7 @@ def automatic_step(run: Steering, shown: Shown) -> Step | None:
 
 def take_step(run: Steering, number: int, shown: Shown, step: Step) -> str:
     """Record Relay's decision, prepare the model for the next attempt; return its prompt."""
-    why = shown.failing or "not good enough"
+    why = shown.retry or shown.failing or "not good enough"
     strong = run.cascade.strong if run.cascade is not None else None
     if step == "escalate" and strong is not None:
         text = f"escalate to {strong.name}: {why}"
