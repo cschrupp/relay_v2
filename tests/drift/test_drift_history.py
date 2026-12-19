@@ -1,6 +1,6 @@
 import pytest
-from conftest import FixtureRepo, long_function
 
+from conftest import FixtureRepo, long_function
 from relay.drift.history import build_history, sample_positions
 from relay.drift.report import DriftError
 

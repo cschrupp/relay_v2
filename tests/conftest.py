@@ -1,3 +1,5 @@
+"""Shared test fixtures: a throwaway git repository for drift and CLI tests."""
+
 import os
 import subprocess
 from pathlib import Path

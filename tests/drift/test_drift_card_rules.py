@@ -1,6 +1,6 @@
-from conftest import FixtureRepo
 from test_drift_card import BASE, IMPORTLINTER, packet
 
+from conftest import FixtureRepo
 from relay.drift.card import build_card, is_rule_path
 
 

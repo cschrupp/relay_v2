@@ -1,8 +1,8 @@
 import json
 
 import pytest
-from conftest import FixtureRepo, long_function
 
+from conftest import FixtureRepo, long_function
 from relay.cli.main import main
 
 PROJECT: dict[str, str | None] = {

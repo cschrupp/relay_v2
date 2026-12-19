@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from fixtures import FixtureRepo
+from conftest import FixtureRepo
 
 from relay.cli.main import main
 
@@ -22,9 +22,8 @@ BASE = {
 
 
 @pytest.fixture
-def card_repo(tmp_path: Path) -> tuple[FixtureRepo, Path]:
+def card_repo(repo: FixtureRepo, tmp_path: Path) -> tuple[FixtureRepo, Path]:
     """A repository with a base commit, and a packet YAML pointing at it."""
-    repo = FixtureRepo(tmp_path / "repo")
     packet = tmp_path / "packet.yaml"
     packet.write_text(PACKET.format(base=repo.commit(BASE, "base")))
     return repo, packet

@@ -1,8 +1,8 @@
 from typing import Any
 
 import pytest
-from conftest import FixtureRepo, long_function
 
+from conftest import FixtureRepo, long_function
 from relay.domain import DriftCard, LineEstimate, NetLines, WorkPacket
 from relay.drift.card import build_card
 
