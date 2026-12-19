@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from relay.drift.git import GitError
+from relay.loop.present import cache_text
 from relay.loop.record import store_path
 from relay.store.runs import RunStore, StoredRun, StoreError
 
@@ -34,9 +35,13 @@ def money(cost: Decimal | None) -> str:
 def run_line(run: StoredRun) -> str:
     issue = f"#{run.issue}" if run.issue is not None else "-"
     models = ", ".join(dict.fromkeys(f"{a.record.provider}/{a.record.model}" for a in run.attempts))
+    read = sum(a.record.cache_read_tokens or 0 for a in run.attempts)
+    written = sum(a.record.cache_write_tokens or 0 for a in run.attempts)
+    cache = cache_text(read, written)
     return (
         f"{run.id:>4}  {issue:<6} {run.outcome or 'pending':<9} {run.attempt_count:>3}  "
         f"{money(run.cost_usd):>9}  {duration(run.steering_seconds):>7}  {models or '-'}"
+        f"{f'  ({cache})' if cache else ''}"
     )
 
 

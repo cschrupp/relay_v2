@@ -30,7 +30,7 @@ from relay.domain import (
     RunRecord,
     WorkPacket,
 )
-from relay.domain.steer import CostSource, Outcome
+from relay.domain.steer import Outcome
 from relay.drift.card import build_card
 from relay.loop.agent import Agent, TurnResult
 from relay.loop.cascade import (
@@ -55,6 +55,7 @@ from relay.loop.present import (
 )
 from relay.loop.publish import Publisher, PullRequestLookup, branch_pull_request
 from relay.loop.record import RunLog, recover_pending
+from relay.loop.spend import priced, spent_since, total_spend
 from relay.loop.workspace import (
     Workspace,
     close_workspace,
@@ -83,16 +84,6 @@ class PacketResult:
     rules: list[str] = field(default_factory=lambda: [])
     pull_request: str | None = None
     title: str = ""
-
-
-def spent_since(now: Usage, before: Usage | None) -> tuple[int, int, Decimal | None]:
-    """Input tokens, output tokens and cost of the latest turn (session usage is cumulative)."""
-    if before is None:
-        return now.input_tokens, now.output_tokens, now.cost_usd
-    cost = None
-    if now.cost_usd is not None and before.cost_usd is not None:
-        cost = now.cost_usd - before.cost_usd
-    return now.input_tokens - before.input_tokens, now.output_tokens - before.output_tokens, cost
 
 
 def attempt(
@@ -172,7 +163,12 @@ def start_agent(
 ) -> str:
     """Record the run and start the agent's session; if either fails, leave nothing behind."""
     spec = SessionSpec(
-        workspace.path, settings.agent, settings.provider, settings.model, packet.token_budget
+        workspace.path,
+        settings.agent,
+        settings.provider,
+        settings.model,
+        packet.token_budget,
+        packet.cost_budget_usd,
     )
     try:
         if log is not None:
@@ -213,14 +209,28 @@ class Steering:
     cascade: Cascade | None = None
     state: CascadeState = field(default_factory=lambda: CascadeState("cheap"))
     spent_before: int = 0
+    cost_before: Decimal = Decimal(0)
     before: Usage | None = None
 
     def tokens(self, shown: Shown) -> int:
         """Tokens spent on the packet so far, over every session."""
         return self.spent_before + shown.usage.tokens
 
+    def cost(self, shown: Shown) -> Decimal:
+        """US$ spent on the packet so far, over every session (unreported costs count 0)."""
+        return self.cost_before + (shown.usage.cost_usd or Decimal(0))
+
+    def budget_spent(self, shown: Shown) -> tuple[str, str] | None:
+        """What ran out as (name, "(a of b)"); None while the token and cost budgets last."""
+        if self.tokens(shown) >= self.packet.token_budget:
+            return "token budget", f"({self.tokens(shown):,} of {self.packet.token_budget:,})"
+        limit = self.packet.cost_budget_usd
+        if limit is not None and self.cost(shown) >= limit:
+            return "cost budget", f"(${self.cost(shown):.4f} of ${limit:.4f})"
+        return None
+
     def budget_left(self, shown: Shown) -> bool:
-        return self.tokens(shown) < self.packet.token_budget
+        return self.budget_spent(shown) is None
 
 
 @dataclass(frozen=True)
@@ -247,18 +257,6 @@ def failing_reason(card: DriftCard, checks: list[CheckResult]) -> str | None:
     return None
 
 
-def priced(
-    settings: AgentSettings, usage: Usage, tokens: tuple[int, int, Decimal | None]
-) -> tuple[Decimal | None, CostSource | None]:
-    """The turn's cost: the runtime's when reported, else from the price table, else None."""
-    input_tokens, output_tokens, cost = tokens
-    if cost is not None:
-        return cost, usage.cost_source
-    if settings.price is not None:
-        return settings.price.cost(input_tokens, output_tokens), "price_table"
-    return None, None
-
-
 def show_attempt(run: Steering, number: int, prompt: str) -> Shown:
     """Run one attempt, show its card with what it cost, and record it."""
     card, checks, turn = attempt(
@@ -267,8 +265,16 @@ def show_attempt(run: Steering, number: int, prompt: str) -> Shown:
     usage = run.agent.usage(run.session)
     spent = spent_since(usage, run.before)
     run.before = usage
-    cost, source = priced(run.settings, usage, spent)
-    spend = Spend(run.settings.name, spent[0], spent[1], cost, source)
+    cost, source = priced(run.settings, spent)
+    spend = Spend(
+        run.settings.name,
+        spent.input_tokens,
+        spent.output_tokens,
+        cost,
+        source,
+        spent.cache_read_tokens,
+        spent.cache_write_tokens,
+    )
     card_text = format_card(card, checks, turn.failure, spend)
     run.console.show(card_text)
     run.result.cards.append(card)
@@ -277,8 +283,11 @@ def show_attempt(run: Steering, number: int, prompt: str) -> Shown:
         model=run.settings.model,
         role=run.packet.role,
         tier=run.state.tier,
-        input_tokens=spent[0],
-        output_tokens=spent[1],
+        input_tokens=spent.input_tokens,
+        output_tokens=spent.output_tokens,
+        reasoning_tokens=spent.reasoning_tokens,
+        cache_read_tokens=spent.cache_read_tokens,
+        cache_write_tokens=spent.cache_write_tokens,
         cost_usd=cost,
         cost_source=source,
     )
@@ -292,9 +301,9 @@ def automatic_step(run: Steering, shown: Shown) -> Step | None:
     if run.cascade is None or shown.failing is None:
         return None
     step = next_step(run.cascade, run.state)
-    if step is not None and not run.budget_left(shown):
-        used, budget = run.tokens(shown), run.packet.token_budget
-        run.console.show(f"Relay: token budget spent ({used:,} of {budget:,}); you decide.")
+    spent = run.budget_spent(shown)
+    if step is not None and spent is not None:
+        run.console.show(f"Relay: {spent[0]} spent {spent[1]}; you decide.")
         return None
     return step
 
@@ -316,9 +325,15 @@ def take_step(run: Steering, number: int, shown: Shown, step: Step) -> str:
         run.state.retried = True
         return retry_prompt(why, shown.card_text)
     run.spent_before += shown.usage.tokens
+    run.cost_before = run.cost(shown)
     run.state.tier, run.state.escalated, run.settings, run.before = "strong", True, strong, None
     left = run.packet.token_budget - run.spent_before
-    spec = SessionSpec(run.workspace.path, strong.agent, strong.provider, strong.model, left)
+    cost_left = None
+    if run.packet.cost_budget_usd is not None:
+        cost_left = max(run.packet.cost_budget_usd - run.cost_before, Decimal(0))
+    spec = SessionSpec(
+        run.workspace.path, strong.agent, strong.provider, strong.model, left, cost_left
+    )
     run.session = run.agent.start(spec)
     return escalation_prompt(run.packet, why, shown.card_text)
 
@@ -327,22 +342,13 @@ def ask_decision(run: Steering, number: int, shown: Shown) -> Accept | Redirect 
     """The developer's decision on a shown attempt, recorded with its outcome."""
     noted = partial(run.log.decision, number) if run.log is not None else unrecorded
     repo, left = run.workspace.repo, run.budget_left(shown)
-    decision = decide(repo, run.console, shown.needs_reason, run.result.rules, noted, left)
+    spent = run.budget_spent(shown)
+    name = spent[0] if spent is not None else "token budget"
+    decision = decide(repo, run.console, shown.needs_reason, run.result.rules, noted, left, name)
     reason = decision.reason if isinstance(decision, Accept) else None
     update = {"outcome": OUTCOMES[decision.kind], "accept_reason": reason}
     run.result.records.append(shown.record.model_copy(update=update))
     return decision
-
-
-def total_spend(records: list[RunRecord]) -> Spend:
-    """What the packet cost over every attempt and model."""
-    models = ", ".join(dict.fromkeys(f"{r.provider}/{r.model}" for r in records))
-    costs = [r.cost_usd for r in records]
-    known = [cost for cost in costs if cost is not None]
-    cost = sum(known, Decimal(0)) if len(known) == len(costs) else None
-    source = "+".join(sorted({r.cost_source for r in records if r.cost_source})) or None
-    tokens_in = sum(r.input_tokens for r in records)
-    return Spend(models, tokens_in, sum(r.output_tokens for r in records), cost, source)
 
 
 def conclude(run: Steering, decision: Accept | Reject, shown: Shown, number: int) -> None:

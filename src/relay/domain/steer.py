@@ -52,6 +52,9 @@ class RunRecord(Frozen):
     tier: Tier
     input_tokens: Count
     output_tokens: Count
+    reasoning_tokens: Count | None = None
+    cache_read_tokens: Count | None = None
+    cache_write_tokens: Count | None = None
     cost_usd: Annotated[Decimal, Field(ge=0)] | None = None
     cost_source: CostSource | None = None
     outcome: Outcome | None = None

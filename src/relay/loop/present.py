@@ -21,12 +21,27 @@ class Spend:
     output_tokens: int
     cost_usd: Decimal | None
     cost_source: str | None
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
     def text(self) -> str:
         cost = "cost not reported"
         if self.cost_usd is not None:
             cost = f"${self.cost_usd:.4f} ({self.cost_source})"
-        return f"{self.model}, {self.input_tokens:,} tokens in, {self.output_tokens:,} out, {cost}"
+        tokens = f"{self.input_tokens:,} tokens in, {self.output_tokens:,} out"
+        cache = cache_text(self.cache_read_tokens, self.cache_write_tokens)
+        parts = [self.model, tokens, *([cache] if cache else []), cost]
+        return ", ".join(parts)
+
+
+def cache_text(read: int | None, written: int | None) -> str:
+    """The cache tokens used, like "cache 61,000 read / 9,000 written"; "" when there were none.
+
+    Input tokens exclude cached ones, so without this a cache-heavy turn looks tiny.
+    """
+    if not read and not written:
+        return ""
+    return f"cache {read or 0:,} read / {written or 0:,} written"
 
 
 def format_card(

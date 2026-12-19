@@ -37,6 +37,7 @@ MIGRATIONS = (
     "migrations/001_initial.sql",
     "migrations/002_decided_by.sql",
     "migrations/003_runtime.sql",
+    "migrations/004_token_kinds.sql",
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 OUTCOMES: dict[str, Outcome] = {
@@ -219,8 +220,9 @@ class RunStore:
         with self.transaction() as db:
             db.execute(
                 "INSERT INTO attempts (run_id, number, provider, model, role, tier,"
-                " input_tokens, output_tokens, cost_usd, cost_source, card, card_shown_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " input_tokens, output_tokens, reasoning_tokens, cache_read_tokens,"
+                " cache_write_tokens, cost_usd, cost_source, card, card_shown_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     number,
@@ -230,6 +232,9 @@ class RunStore:
                     record.tier,
                     record.input_tokens,
                     record.output_tokens,
+                    record.reasoning_tokens,
+                    record.cache_read_tokens,
+                    record.cache_write_tokens,
                     cost,
                     record.cost_source,
                     card.model_dump_json(),
@@ -304,6 +309,9 @@ class RunStore:
             tier=row["tier"],
             input_tokens=row["input_tokens"],
             output_tokens=row["output_tokens"],
+            reasoning_tokens=row["reasoning_tokens"],
+            cache_read_tokens=row["cache_read_tokens"],
+            cache_write_tokens=row["cache_write_tokens"],
             cost_usd=Decimal(row["cost_usd"]) if row["cost_usd"] is not None else None,
             cost_source=row["cost_source"],
             outcome=OUTCOMES[final[-1].kind] if final else None,

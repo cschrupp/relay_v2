@@ -19,7 +19,7 @@ the developer signed in to, and a session created with one of them runs.
 | Need | Endpoint |
 | --- | --- |
 | Version and health | `GET /api/info` |
-| Agents | `GET /api/location`, then `GET /api/agent` (a directory lists no agents until resolved) |
+| Agents | `GET /api/location`, then `GET /api/agent` (a directory lists no agents until resolved, and the list can stay empty for a moment after: Relay polls it) |
 | Session with agent, provider, model | `POST /api/session` |
 | Prompt | `POST /api/session/{id}/prompt` |
 | Events | `GET /api/event` |
