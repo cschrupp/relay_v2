@@ -1,7 +1,6 @@
 import ast
 
 from conftest import long_function
-
 from relay.drift.functions import OversizedFunction, oversized_functions
 
 

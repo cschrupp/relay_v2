@@ -1,8 +1,8 @@
 from pathlib import Path
 
 import pytest
-from conftest import FixtureRepo, long_function
 
+from conftest import FixtureRepo, long_function
 from relay.drift.git import GitError
 from relay.drift.report import DriftError, build_report
 

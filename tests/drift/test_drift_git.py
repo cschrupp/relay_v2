@@ -1,7 +1,6 @@
 import os
 
 from conftest import FixtureRepo
-
 from relay.drift.git import first_parent_commits, list_files
 from relay.drift.report import build_report
 
