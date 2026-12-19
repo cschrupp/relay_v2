@@ -1,5 +1,6 @@
 """The work packet: one bounded task for one agent run."""
 
+from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Annotated
 
@@ -38,6 +39,7 @@ class WorkPacket(Frozen):
     expected_lines: LineEstimate
     acceptance_commands: Annotated[tuple[Text, ...], Field(min_length=1)]
     token_budget: Annotated[int, Field(gt=0)]
+    cost_budget_usd: Annotated[Decimal, Field(gt=0)] | None = None
     role: Role
     tier: Tier
     issue: Annotated[int, Field(gt=0)] | None = None

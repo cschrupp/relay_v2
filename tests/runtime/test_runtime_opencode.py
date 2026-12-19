@@ -123,6 +123,32 @@ def test_the_directory_is_resolved_before_its_agents_are_listed(fake: FakeOpenCo
     assert fake.paths() == ["GET /api/location", "GET /api/agent"]
 
 
+def test_agents_are_polled_until_the_directory_has_loaded(
+    fake: FakeOpenCode, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Task 2's first run: 'no agent implementer here (available: none)'; a retry worked."""
+    monkeypatch.setattr("relay.runtime.opencode.AGENT_POLL_SECONDS", 0.001)
+    fake.empty_agent_lists = 3
+
+    assert client_for(fake).create_session(SPEC) == SESSION
+
+    assert fake.paths().count("GET /api/agent") == 4
+    assert fake.paths().count("GET /api/location") == 1
+
+
+def test_a_directory_that_never_loads_is_a_clear_error(
+    fake: FakeOpenCode, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("relay.runtime.opencode.AGENT_POLL_SECONDS", 0.001)
+    fake.empty_agent_lists = 10**6
+    client = OpenCodeClient("http://opencode.test", fake.transport(), agent_wait_seconds=0.05)
+
+    with pytest.raises(OpenCodeError, match="listed no agents for /work/repo within 0.05 s"):
+        client.create_session(SPEC)
+
+    assert fake.bodies("/api/session") == []
+
+
 def test_unknown_agent_is_rejected_before_creating_a_session(fake: FakeOpenCode) -> None:
     with pytest.raises(OpenCodeError, match="no agent 'implementr'.*implementer"):
         client_for(fake).create_session(SessionSpec(Path("/work/repo"), "implementr", "p", "m"))

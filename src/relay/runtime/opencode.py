@@ -20,6 +20,7 @@ knows OpenCode's event names.
 
 import json
 import re
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal
@@ -32,6 +33,8 @@ import httpx
 from relay.runtime.sse import parse_sse
 
 DEFAULT_IDLE_CHECK_SECONDS = 30.0
+DEFAULT_AGENT_WAIT_SECONDS = 15.0
+AGENT_POLL_SECONDS = 0.25
 REQUEST_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 SUPPORTED_SERIES = (2, 6)
 SUPPORTED = f"{SUPPORTED_SERIES[0]}.{SUPPORTED_SERIES[1]}.x"
@@ -53,13 +56,16 @@ class OpenCodeError(RuntimeError):
 
 @dataclass(frozen=True)
 class SessionSpec:
-    """`token_budget` caps the session's total tokens; the caller enforces it."""
+    """`token_budget` caps the session's input, output and reasoning tokens, `cost_budget`
+    its cost in US$ (the only cap that counts cache reads and writes); the caller enforces both.
+    """
 
     directory: Path
     agent: str
     provider: str
     model: str
     token_budget: int | None = None
+    cost_budget: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -190,12 +196,14 @@ class OpenCodeClient:
         transport: httpx.BaseTransport | None = None,
         idle_check_seconds: float = DEFAULT_IDLE_CHECK_SECONDS,
         password: str | None = None,
+        agent_wait_seconds: float = DEFAULT_AGENT_WAIT_SECONDS,
     ) -> None:
         auth = httpx.BasicAuth(DEFAULT_USERNAME, password) if password is not None else None
         self.http = httpx.Client(
             base_url=base_url, transport=transport, timeout=REQUEST_TIMEOUT, auth=auth
         )
         self.idle_check_seconds = idle_check_seconds
+        self.agent_wait_seconds = agent_wait_seconds
         self.sessions: dict[str, SessionSpec] = {}
 
     def close(self) -> None:
@@ -251,16 +259,26 @@ class OpenCodeClient:
     def agents(self, directory: Path) -> list[str]:
         """Agents OpenCode knows for a directory, including the project's own.
 
-        The server loads a directory lazily: until it is resolved with `GET /location`,
-        `GET /agent` answers an empty list.
+        The server loads a directory lazily: until `GET /location` has resolved it,
+        `GET /agent` answers an empty list, and the load can outlast that request. So the
+        list is polled until agents appear, for `agent_wait_seconds`.
         """
         query = {"location[directory]": str(directory)}
         self.request("GET", "/location", query)
-        payload = self.request("GET", "/agent", query)
-        rows = as_object(payload).get("data")
-        if not isinstance(rows, list):
-            return []
-        return [str(as_object(row).get("id")) for row in cast(list[object], rows)]
+        deadline = time.monotonic() + self.agent_wait_seconds
+        while True:
+            rows = as_object(self.request("GET", "/agent", query)).get("data")
+            listed = cast(list[object], rows) if isinstance(rows, list) else []
+            names = [str(as_object(row).get("id")) for row in listed]
+            if names:
+                return names
+            if time.monotonic() >= deadline:
+                raise OpenCodeError(
+                    f"OpenCode listed no agents for {directory} within {self.agent_wait_seconds:g}"
+                    " s; its location may not have loaded. Try again, or read the server's log"
+                    " (`opencode serve --print-logs`)"
+                )
+            time.sleep(AGENT_POLL_SECONDS)
 
     def create_session(self, spec: SessionSpec) -> str:
         """Create a session with the spec's agent, provider and model; return its id.

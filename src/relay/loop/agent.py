@@ -1,8 +1,8 @@
 """The agent the loop drives: one session per model, one turn per prompt.
 
-A session's token budget is enforced from the session's own totals (`GET /api/session/{id}`)
-after every finished step, never by adding up step events: the event stream has no
-replay, so a dropped connection would lose steps (docs/decisions/0004).
+A session's token and cost budgets are enforced from the session's own totals
+(`GET /api/session/{id}`) after every finished step, never by adding up step events: the
+event stream has no replay, so a dropped connection would lose steps (docs/decisions/0004).
 """
 
 from collections import Counter
@@ -47,26 +47,39 @@ class OpenCodeAgent:
         self.client = client
         self.show = show
         self.directory: Path | None = None
-        self.budgets: dict[str, int] = {}
+        self.specs: dict[str, SessionSpec] = {}
+        self.unpriced: set[str] = set()
 
     def start(self, spec: SessionSpec) -> str:
         self.client.check_health()
         self.directory = spec.directory
         session = self.client.create_session(spec)
-        if spec.token_budget is not None:
-            self.budgets[session] = spec.token_budget
+        self.specs[session] = spec
         return session
 
     def over_budget(self, session: str) -> str | None:
-        """Interrupt the session when its total is over budget, and say so."""
-        budget = self.budgets.get(session)
-        if budget is None:
-            return None
-        used = self.client.usage(session).tokens
-        if used <= budget:
+        """Interrupt the session when its totals are over a budget, and say so."""
+        spec = self.specs[session]
+        usage = self.client.usage(session)
+        exceeded = None
+        if spec.token_budget is not None and usage.tokens > spec.token_budget:
+            exceeded = f"token budget exceeded: {usage.tokens:,} of {spec.token_budget:,} tokens"
+        elif spec.cost_budget is not None:
+            cost = usage.cost_usd
+            if cost is None:
+                self.warn_unpriced(session)
+            elif cost > spec.cost_budget:
+                exceeded = f"cost budget exceeded: ${cost:.4f} of ${spec.cost_budget:.4f}"
+        if exceeded is None:
             return None
         self.client.interrupt(session)
-        return f"token budget exceeded: {used:,} of {budget:,} tokens; interrupted"
+        return f"{exceeded}; interrupted"
+
+    def warn_unpriced(self, session: str) -> None:
+        """Say once that a cost budget cannot be enforced: OpenCode reports no cost."""
+        if session not in self.unpriced:
+            self.unpriced.add(session)
+            self.show("  cost budget not enforced: OpenCode reports no cost for this model")
 
     def relative(self, path: str) -> str:
         if self.directory is not None and Path(path).is_relative_to(self.directory):

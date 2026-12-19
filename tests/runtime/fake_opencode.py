@@ -39,6 +39,7 @@ class FakeOpenCode:
         self.status_overrides: dict[str, int] = {}
         self.html_paths: set[str] = set()
         self.resolved = False
+        self.empty_agent_lists = 0
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -59,9 +60,7 @@ class FakeOpenCode:
         routes = {
             "/api/info": lambda: httpx.Response(200, json={"version": self.version, "pid": 1}),
             "/api/location": self.resolve,
-            "/api/agent": lambda: httpx.Response(
-                200, json={"data": [{"id": a, "name": a} for a in self.agents if self.resolved]}
-            ),
+            "/api/agent": self.agent_list,
             "/api/session": lambda: self.create(request),
             "/api/event": self.stream,
             f"/api/session/{SESSION}/prompt": lambda: httpx.Response(200, json={"data": {}}),
@@ -74,6 +73,13 @@ class FakeOpenCode:
             ),
         }
         return routes[path]() if path in routes else httpx.Response(404, json={"message": "no"})
+
+    def agent_list(self) -> httpx.Response:
+        """Empty until the directory is resolved and `empty_agent_lists` answers have passed."""
+        loading = not self.resolved or self.empty_agent_lists > 0
+        self.empty_agent_lists = max(0, self.empty_agent_lists - 1)
+        rows = [] if loading else [{"id": a, "name": a} for a in self.agents]
+        return httpx.Response(200, json={"data": rows})
 
     def resolve(self) -> httpx.Response:
         """OpenCode lists no agents for a directory until the directory is resolved."""

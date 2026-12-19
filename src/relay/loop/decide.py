@@ -46,11 +46,12 @@ def decide(
     rules: list[str],
     record: Callable[[SteerDecision], None] = unrecorded,
     can_redirect: bool = True,
+    budget: str = "token budget",
 ) -> Accept | Redirect | Reject:
     """Ask until the developer accepts, redirects or rejects; write rules on the way.
 
     `record` is called with each rule once written, and with the final decision.
-    `can_redirect` is False once the token budget is spent.
+    `can_redirect` is False once the packet's `budget` (token or cost) is spent.
     """
     while True:
         decision = parse_decision(console.ask(PROMPT))
@@ -63,7 +64,7 @@ def decide(
         elif isinstance(decision, Accept) and needs_reason and decision.reason is None:
             console.show("This card has blocking findings or failed checks: accept <reason>.")
         elif isinstance(decision, Redirect) and not can_redirect:
-            console.show("The packet's token budget is spent: accept, rule or reject.")
+            console.show(f"The packet's {budget} is spent: accept, rule or reject.")
         else:
             record(decision)
             return decision
