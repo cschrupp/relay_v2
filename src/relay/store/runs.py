@@ -40,6 +40,10 @@ MIGRATIONS = (
     "migrations/004_token_kinds.sql",
 )
 SCHEMA_VERSION = len(MIGRATIONS)
+# The run-configuration columns, in their own migration file but applied in place: any
+# store missing them gains them, including one already at SCHEMA_VERSION, which never
+# re-runs an earlier migration and so would stay without them.
+RUN_CONFIGURATION = "migrations/005_run_configuration.sql"
 OUTCOMES: dict[str, Outcome] = {
     "accept": "accepted",
     "redirect": "redirected",
@@ -48,6 +52,7 @@ OUTCOMES: dict[str, Outcome] = {
 
 RunOutcome = Literal["accepted", "rejected", "failed"]
 DecidedBy = Literal["developer", "relay"]
+ModelSource = Literal["routed", "fixed"]
 
 
 class StoreError(RuntimeError):
@@ -103,6 +108,8 @@ class StoredRun:
     pull_request: str | None
     attempts: tuple[StoredAttempt, ...]
     runtime: str | None = None
+    model_source: ModelSource | None = None
+    cascade: bool | None = None
 
     @property
     def attempt_count(self) -> int:
@@ -183,6 +190,19 @@ class RunStore:
                 if self.db.in_transaction:
                     self.db.execute("ROLLBACK")
                 raise
+        self.ensure_run_configuration()
+
+    def ensure_run_configuration(self) -> None:
+        """Add the run-configuration columns to a store that predates them.
+
+        Runs at every version, not as a numbered migration, so a store already at the
+        current version gains them instead of staying without them.
+        """
+        columns = {row["name"] for row in self.db.execute("PRAGMA table_info(packet_runs)")}
+        if "model_source" in columns:
+            return
+        script = resources.files("relay.store").joinpath(RUN_CONFIGURATION).read_text("utf-8")
+        self.db.executescript(script)
 
     def start_run(
         self,
@@ -191,12 +211,19 @@ class RunStore:
         developer: Developer,
         at: datetime,
         runtime: str | None = None,
+        model_source: ModelSource | None = None,
+        cascade: bool | None = None,
     ) -> int:
-        """Record a new run; `packet.base_sha` must already be the full SHA."""
+        """Record a new run; `packet.base_sha` must already be the full SHA.
+
+        `model_source` is `routed` or `fixed`, and `cascade` whether the cascade was on;
+        both are None for a run recorded before Relay kept its configuration.
+        """
         with self.transaction() as db:
             cursor = db.execute(
                 "INSERT INTO packet_runs (issue, goal, base_sha, branch, developer_name,"
-                " developer_email, started_at, runtime) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " developer_email, started_at, runtime, model_source, cascade)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     packet.issue,
                     packet.goal,
@@ -206,6 +233,8 @@ class RunStore:
                     developer.email,
                     timestamp(at),
                     runtime,
+                    model_source,
+                    None if cascade is None else int(cascade),
                 ),
             )
         if cursor.lastrowid is None:
@@ -336,6 +365,8 @@ class RunStore:
             pull_request=row["pull_request"],
             attempts=self.attempts(row["id"]),
             runtime=row["runtime"],
+            model_source=row["model_source"],
+            cascade=None if row["cascade"] is None else bool(row["cascade"]),
         )
 
     def run(self, run_id: int) -> StoredRun:

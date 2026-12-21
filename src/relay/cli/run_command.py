@@ -19,7 +19,7 @@ from relay.loop.route import route
 from relay.loop.steer import AgentSettings, Cascade, Console, run_packet
 from relay.loop.workspace import WorkspaceError
 from relay.runtime.opencode import OpenCodeClient, OpenCodeError
-from relay.store.runs import RunStore, StoreError
+from relay.store.runs import ModelSource, RunStore, StoreError
 
 DEFAULT_OPENCODE = "http://127.0.0.1:4096"
 PASSWORD_VARIABLE = "OPENCODE_SERVER_PASSWORD"
@@ -88,9 +88,18 @@ def choose_models(
     return settings, None if args.no_cascade else cascade
 
 
+def run_configuration(
+    model: tuple[str, str] | None, cascade: Cascade | None
+) -> tuple[ModelSource, bool]:
+    """How this run was configured: `routed` or `fixed`, and whether the cascade is on."""
+    source: ModelSource = "fixed" if model is not None else "routed"
+    return source, cascade is not None
+
+
 def steer_packet(args: argparse.Namespace, console: Console, path: Path) -> str:
     packet = load_work_packet(args.packet)
     settings, cascade = choose_models(args, packet)
+    model_source, cascade_on = run_configuration(args.model, cascade)
     developer = developer_identity(args.repo)
     store = RunStore(path)
     client = OpenCodeClient(args.opencode, password=os.environ.get(PASSWORD_VARIABLE))
@@ -104,7 +113,13 @@ def steer_packet(args: argparse.Namespace, console: Console, path: Path) -> str:
             GitHubPublisher(),
             console,
             lambda number: issue_title(args.repo, number),
-            RunLog(store, developer, runtime=runtime),
+            RunLog(
+                store,
+                developer,
+                runtime=runtime,
+                model_source=model_source,
+                cascade=cascade_on,
+            ),
             cascade,
         )
     finally:

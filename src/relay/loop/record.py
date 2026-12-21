@@ -16,7 +16,15 @@ from relay.domain import Accept, DriftCard, MakeRule, RunRecord, SteerDecision, 
 from relay.drift.git import GitError, run_git
 from relay.loop.publish import PublishError, PullRequestLookup, branch_pull_request
 from relay.loop.workspace import discard_packet, git_common_dir
-from relay.store.runs import DecidedBy, Developer, RunOutcome, RunStore, StoredRun, StoreError
+from relay.store.runs import (
+    DecidedBy,
+    Developer,
+    ModelSource,
+    RunOutcome,
+    RunStore,
+    StoredRun,
+    StoreError,
+)
 
 STORE_FILE = "relay/runs.sqlite"
 
@@ -53,6 +61,8 @@ class RunLog:
     clock: Callable[[], datetime] = now
     run_id: int | None = None
     runtime: str | None = None
+    model_source: ModelSource | None = None
+    cascade: bool | None = None
 
     def current(self) -> int:
         if self.run_id is None:
@@ -61,7 +71,13 @@ class RunLog:
 
     def start(self, packet: WorkPacket, branch: str) -> None:
         self.run_id = self.store.start_run(
-            packet, branch, self.developer, self.clock(), self.runtime
+            packet,
+            branch,
+            self.developer,
+            self.clock(),
+            runtime=self.runtime,
+            model_source=self.model_source,
+            cascade=self.cascade,
         )
 
     def attempt(self, number: int, record: RunRecord, card: DriftCard) -> None:
