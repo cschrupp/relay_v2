@@ -1,7 +1,10 @@
 """The cascade: what Relay does on its own when an attempt is not good enough.
 
 An attempt is not good enough when an acceptance check fails or the card has a blocking
-finding; warnings never are, they always go to the developer. Then, without asking:
+finding; warnings never are, they always go to the developer. Blocking findings about
+edited tests or rule files (`HANDS_OFF`) go to the developer too, not to an automatic
+retry: some edits are legitimate (a schema version bump), and a retry pushes the agent to
+bend the architecture to avoid them. Otherwise, without asking:
 1. retry once on the same model, with the card as feedback;
 2. if that fails too, escalate once from the cheap tier to the strong one, in a new
    session on the same branch.
@@ -13,10 +16,12 @@ every card goes to the developer.
 from dataclasses import dataclass
 from typing import Literal
 
-from relay.domain import Tier, TokenPrice, WorkPacket
+from relay.domain import DriftCard, Tier, TokenPrice, WorkPacket
+from relay.loop.checks import CheckResult
 from relay.loop.present import initial_prompt
 
 Step = Literal["retry", "escalate"]
+HANDS_OFF = frozenset({"edited_test", "edited_rule"})
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,16 @@ class CascadeState:
     tier: Tier
     retried: bool = False
     escalated: bool = False
+
+
+def retry_reason(card: DriftCard, checks: list[CheckResult]) -> str | None:
+    """Why Relay may retry on its own: failed checks, or blocking findings that are not
+    about edited tests or rules (`HANDS_OFF`); else None, and the developer decides."""
+    if not all(check.passed for check in checks):
+        return "acceptance checks failed"
+    if any(f.severity == "blocking" and f.kind not in HANDS_OFF for f in card.findings):
+        return "the drift card has blocking findings"
+    return None
 
 
 def next_step(cascade: Cascade, state: CascadeState) -> Step | None:
