@@ -55,5 +55,5 @@ def repo(tmp_path: Path) -> FixtureRepo:
 
 def long_function(name: str, lines: int) -> str:
     """Source for a function that is exactly `lines` lines long."""
-    body = "".join(f"    x{i} = {i}\n" for i in range(lines - 2))
+    body = "".join(f"    {name}{i} = {i}\n" for i in range(lines - 2))
     return f"def {name}():\n{body}    return 0\n"
