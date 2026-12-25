@@ -4,6 +4,7 @@ repository's run store.
 The model comes from `.relay/models.yaml` by the packet's role and tier, with the
 cascade on: failing attempts are retried and escalated before you decide. `--model`
 fixes one model instead (retries, no escalation); `--no-cascade` sends every card to you.
+`--dry-run` prints the plan and the agent's first prompt without creating anything.
 """
 
 import argparse
@@ -12,14 +13,16 @@ import sys
 from pathlib import Path
 
 from relay.domain import ModelsError, PacketError, RulesError, WorkPacket, load_work_packet
-from relay.drift.git import GitError
+from relay.drift.git import GitError, resolve_commit
 from relay.loop.agent import OpenCodeAgent
+from relay.loop.present import initial_prompt
 from relay.loop.progress import Progress
 from relay.loop.publish import GitHubPublisher, PublishError, issue_title
 from relay.loop.record import RunLog, developer_identity, store_path
 from relay.loop.route import route
+from relay.loop.rules import committed_rules
 from relay.loop.steer import AgentSettings, Cascade, Console, run_packet
-from relay.loop.workspace import WorkspaceError
+from relay.loop.workspace import WorkspaceError, branch_name
 from relay.runtime.opencode import OpenCodeClient, OpenCodeError
 from relay.store.runs import ModelSource, RunStore, StoreError
 
@@ -49,6 +52,11 @@ def add_run_arguments(run: argparse.ArgumentParser) -> None:
     )
     run.add_argument("--agent", help="OpenCode agent (default: the packet's role)")
     run.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the run's plan and the first prompt, creating nothing",
+    )
+    run.add_argument(
         "--opencode",
         default=DEFAULT_OPENCODE,
         help="OpenCode server URL (password: $OPENCODE_SERVER_PASSWORD)",
@@ -56,6 +64,8 @@ def add_run_arguments(run: argparse.ArgumentParser) -> None:
 
 
 def run_command(args: argparse.Namespace) -> tuple[str, int]:
+    if args.dry_run:
+        return dry_run_command(args)
     console = Console(ask=input, show=print)
     try:
         path = store_path(args.repo)
@@ -78,6 +88,48 @@ def run_command(args: argparse.Namespace) -> tuple[str, int]:
         pending = "Interrupted; the run stays pending and the next relay run offers cleanup."
         return f"\n{pending}\nRun store: {path}", 130
     return f"{message}\nRun store: {path}", 0
+
+
+def dry_run_command(args: argparse.Namespace) -> tuple[str, int]:
+    try:
+        return dry_run(args), 0
+    except (PacketError, WorkspaceError, ModelsError, GitError, RulesError) as error:
+        return f"relay run stopped: {error}", 2
+
+
+def dry_run(args: argparse.Namespace) -> str:
+    """Load the packet and print the plan a real run would follow, creating nothing."""
+    packet = load_work_packet(args.packet)
+    base_sha = resolve_commit(args.repo, packet.base_sha)
+    settings, cascade = choose_models(args, packet)
+    rules = committed_rules(args.repo, base_sha)
+    return format_plan(packet, base_sha, branch_name(packet), settings, cascade, rules)
+
+
+def format_plan(
+    packet: WorkPacket,
+    base_sha: str,
+    branch: str,
+    settings: AgentSettings,
+    cascade: Cascade | None,
+    rules: tuple[str, ...] = (),
+) -> str:
+    """The route and first prompt a run would use, as plain text, without doing anything."""
+    strong = cascade.strong if cascade is not None else None
+    lines = [
+        "Dry run: nothing was created.",
+        f"  Base: {base_sha}",
+        f"  Branch: {branch}",
+        f"  Agent: {settings.agent}",
+        f"  Starting model: {settings.name}",
+        f"  Escalation model: {strong.name if strong is not None else 'none'}",
+        f"  Cascade: {'on' if cascade is not None else 'off'}",
+        f"  Token budget: {packet.token_budget:,}",
+    ]
+    if packet.cost_budget_usd is not None:
+        lines.append(f"  Cost budget: ${packet.cost_budget_usd:.2f}")
+    lines += ["", "First prompt:", initial_prompt(packet, rules)]
+    return "\n".join(lines)
 
 
 def choose_models(
