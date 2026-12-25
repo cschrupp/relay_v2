@@ -32,11 +32,14 @@ def errors(events: list[SessionEvent]) -> list[str]:
     return [e.data["error"]["data"]["message"] for e in events if e.type == "session.error"]
 
 
-def test_a_session_is_created_without_the_question_tool(fake: FakeOpenCode) -> None:
+def test_a_session_is_created_without_the_question_and_subagent_tools(fake: FakeOpenCode) -> None:
     run(fake)
 
     [body] = fake.bodies("/api/session")
-    assert body["permissions"] == [{"action": "question", "resource": "*", "effect": "deny"}]
+    assert body["permissions"] == [
+        {"action": "question", "resource": "*", "effect": "deny"},
+        {"action": "subagent", "resource": "*", "effect": "deny"},
+    ]
 
 
 def test_a_permission_request_is_refused_as_soon_as_it_is_raised(fake: FakeOpenCode) -> None:

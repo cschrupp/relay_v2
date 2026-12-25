@@ -15,9 +15,10 @@ decides whether to keep waiting. Usage is the session's cumulative tokens and th
 OpenCode reports.
 
 Nobody can answer a session Relay runs (docs/decisions/0006): it is created without the
-question tool, and any permission request or form raised in its directory is refused.
-A turn whose session is silent for `QUIET_SECONDS` is interrupted, unless OpenCode says a
-tool call is running: a silent tool gets `TOOL_QUIET_SECONDS`.
+question and subagent tools (a subagent outlives its parent's turn), and any permission
+request or form raised in its directory is refused. A turn whose session is silent for
+`QUIET_SECONDS` is interrupted, unless OpenCode says a tool call is running: a silent
+tool gets `TOOL_QUIET_SECONDS`.
 
 The loop sees events in Relay's own vocabulary (`relay.runtime.events`).
 """
@@ -55,10 +56,12 @@ AGENT_POLL_SECONDS = 0.25
 QUIET_SECONDS = 600.0
 TOOL_QUIET_SECONDS = 3600.0
 # On top of the agent's own rules, whatever the project's agent file says; subagents inherit it.
-UNATTENDED = ({"action": "question", "resource": "*", "effect": "deny"},)
+UNATTENDED = [
+    {"action": tool, "resource": "*", "effect": "deny"} for tool in ("question", "subagent")
+]
 REFUSAL = (
     "Relay runs this session unattended, so nobody can answer. Work without it, or stop and"
-    " state your question in your final reply."
+    ' state your question in your final reply, on a first line "QUESTION: ...".'
 )
 
 CostSource = Literal["runtime"]
@@ -226,7 +229,7 @@ class OpenCodeClient:
             "agent": spec.agent,
             "model": {"id": spec.model, "providerID": spec.provider},
             "location": {"directory": str(spec.directory)},
-            "permissions": list(UNATTENDED),
+            "permissions": UNATTENDED,
         }
         session = as_object(as_object(self.api.request("POST", "/session", body=body)).get("data"))
         model = as_object(session.get("model"))
