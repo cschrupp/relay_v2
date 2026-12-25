@@ -98,12 +98,27 @@ def commit_attempt(workspace: Workspace, message: str) -> str:
     return run_git(workspace.path, "rev-parse", "HEAD").decode().strip()
 
 
+def snapshot(workspace: Workspace) -> str:
+    """A git tree of the worktree as it is now, without ignored files."""
+    run_git(workspace.path, "add", "-A")
+    return run_git(workspace.path, "write-tree").decode().strip()
+
+
+def changed_files(workspace: Workspace, before: str, after: str) -> list[str]:
+    """The files added, edited or deleted between two snapshots."""
+    names = run_git(workspace.path, "diff", "-z", "--no-renames", "--name-only", before, after)
+    return [name for name in names.decode().split("\0") if name]
+
+
 def protect(workspace: Workspace) -> list[Path]:
-    """Make tracked test and rule files read-only for the agent's turn; return them."""
-    tracked = run_git(workspace.path, "ls-files", "-z").decode().split("\0")
+    """Make the packet base's test and rule files read-only for the agent's turn; return them.
+
+    Tests the agent added in an earlier attempt are its own, and stay writable.
+    """
+    listed = run_git(workspace.path, "ls-tree", "-r", "-z", "--name-only", workspace.base_sha)
     protected = [
         workspace.path / path
-        for path in tracked
+        for path in listed.decode().split("\0")
         if path and (is_test_path(path) or is_rule_path(path))
     ]
     for path in protected:

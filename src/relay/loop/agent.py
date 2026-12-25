@@ -38,12 +38,12 @@ class Agent(Protocol):
 FILE_TOOLS = frozenset({"edit", "write", "multiedit", "patch"})
 
 
-def turn_summary(tools: Counter[str], files: list[str]) -> str:
-    """One line per turn: tool calls by name and the files edited or written."""
+def turn_summary(tools: Counter[str]) -> str:
+    """One line per turn: tool calls by name. The files changed come from git, not from here."""
     calls = ", ".join(f"{name} {count}" for name, count in tools.most_common())
     total = sum(tools.values())
     used = f"{total} tool call{'s' if total != 1 else ''} ({calls})" if tools else "no tool calls"
-    return f"  Agent: {used}; files edited: {', '.join(files) or 'none'}"
+    return f"  Agent: {used}"
 
 
 @dataclass
@@ -51,7 +51,6 @@ class TurnLog:
     """What a turn has done so far."""
 
     tools: Counter[str] = field(default_factory=lambda: Counter[str]())
-    files: list[str] = field(default_factory=lambda: [])
     last_file: str | None = None
     seen: set[str] = field(default_factory=lambda: set[str]())
     failure: str | None = None
@@ -128,7 +127,7 @@ class OpenCodeAgent:
         except BaseException:
             self.break_off(session)
             raise
-        self.show(turn_summary(log.tools, log.files))
+        self.show(turn_summary(log.tools))
         return TurnResult(log.exceeded or log.failure, log.reply)
 
     def note(self, session: str, event: SessionEvent, log: TurnLog) -> None:
@@ -148,7 +147,7 @@ class OpenCodeAgent:
             log.reply = str(event.data["text"])
 
     def note_tool(self, part: dict[str, Any], log: TurnLog) -> None:
-        """Count a finished tool call once, and the file it edited or wrote."""
+        """Count a finished tool call once, and note the file it edited for the progress line."""
         state = as_object(part.get("state"))
         if state.get("status") not in {"completed", "error"} or part.get("callID") in log.seen:
             return
@@ -159,8 +158,6 @@ class OpenCodeAgent:
         path = call.get("filePath") or call.get("path")
         if tool in FILE_TOOLS and isinstance(path, str):
             log.last_file = self.relative(path)
-            if log.last_file not in log.files:
-                log.files.append(log.last_file)
 
     def break_off(self, session: str) -> None:
         """Interrupt the session of a turn that stops being watched, and say how it went."""
