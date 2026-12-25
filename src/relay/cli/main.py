@@ -10,16 +10,23 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from relay.cli.card_command import add_card_arguments, card_command
-from relay.cli.format import format_history, format_hygiene, format_report, format_tidy
+from relay.cli.format import (
+    format_history,
+    format_hygiene,
+    format_report,
+    format_tidy,
+    format_workspace,
+)
 from relay.cli.run_command import add_run_arguments, run_command
 from relay.cli.runs_command import add_runs_arguments, runs_command
 from relay.domain import PacketError, RulesError, parse_rules
 from relay.domain.rules import RULES_PATH
-from relay.drift.git import GitError, read_optional
+from relay.drift.git import GitError, read_optional, resolve_commit
 from relay.drift.history import DEFAULT_EVERY, build_history
 from relay.drift.hygiene import DEFAULT_STALE_DAYS, build_hygiene, pull_requests
-from relay.drift.report import DEFAULT_BUDGET, DriftError, build_report
+from relay.drift.report import DEFAULT_BUDGET, DriftError, DriftReport, build_report
 from relay.drift.tidy import apply_action, plan_tidy, refresh_remotes
+from relay.drift.workspace import build_workspace
 
 
 def positive_int(text: str) -> int:
@@ -75,14 +82,29 @@ def add_stale_days(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def try_report(args: argparse.Namespace) -> tuple[DriftReport | None, str | None]:
+    """The structural report, or None and the reason it could not run."""
+    try:
+        return build_report(args.repo, args.rev, args.root, args.budget), None
+    except DriftError as error:
+        return None, str(error)
+
+
 def run_report(args: argparse.Namespace) -> str:
-    report = build_report(args.repo, args.rev, args.root, args.budget)
-    rules = parse_rules(read_optional(args.repo, report.commit, RULES_PATH))
+    report, skipped = try_report(args)
+    commit = report.commit if report else resolve_commit(args.repo, args.rev)
+    rules = parse_rules(read_optional(args.repo, commit, RULES_PATH))
     prs = pull_requests(args.repo)
     hygiene = build_hygiene(args.repo, rules, prs, datetime.now(UTC), args.stale_days)
+    workspace = build_workspace(args.repo)
     if args.json:
-        return json.dumps({**asdict(report), "hygiene": asdict(hygiene)}, indent=2)
-    return f"{format_report(report)}\n\n{format_hygiene(hygiene)}"
+        structure = asdict(report) if report else {"structure_skipped": skipped}
+        return json.dumps(
+            {**structure, "hygiene": asdict(hygiene), "workspace": asdict(workspace)}, indent=2
+        )
+    top = format_report(report) if report else f"Structure skipped: {skipped}"
+    sections = [top, format_hygiene(hygiene), format_workspace(workspace, args.rev)]
+    return "\n\n".join(sections)
 
 
 def run_tidy(args: argparse.Namespace) -> tuple[str, int]:
