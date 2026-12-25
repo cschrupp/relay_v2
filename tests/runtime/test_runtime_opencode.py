@@ -100,16 +100,19 @@ def test_each_session_names_its_own_agent_provider_and_model(fake: FakeOpenCode)
     assert client.create_session(reviewer) == SESSION
 
     location = {"directory": "/work/repo"}
+    permissions = [{"action": "question", "resource": "*", "effect": "deny"}]
     assert fake.bodies("/api/session") == [
         {
             "agent": "implementer",
             "model": {"id": "deepseek/deepseek-v4.1-flash", "providerID": "openrouter"},
             "location": location,
+            "permissions": permissions,
         },
         {
             "agent": "reviewer",
             "model": {"id": "gpt-6", "providerID": "openai"},
             "location": location,
+            "permissions": permissions,
         },
     ]
     agent_queries = {

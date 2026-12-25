@@ -8,11 +8,13 @@ fixes one model instead (retries, no escalation); `--no-cascade` sends every car
 
 import argparse
 import os
+import sys
 from pathlib import Path
 
 from relay.domain import ModelsError, PacketError, WorkPacket, load_work_packet
 from relay.drift.git import GitError
 from relay.loop.agent import OpenCodeAgent
+from relay.loop.progress import Progress
 from relay.loop.publish import GitHubPublisher, PublishError, issue_title
 from relay.loop.record import RunLog, developer_identity, store_path
 from relay.loop.route import route
@@ -109,7 +111,7 @@ def steer_packet(args: argparse.Namespace, console: Console, path: Path) -> str:
             args.repo,
             packet,
             settings,
-            OpenCodeAgent(client, console.show),
+            OpenCodeAgent(client, console.show, Progress(sys.stdout)),
             GitHubPublisher(),
             console,
             lambda number: issue_title(args.repo, number),
