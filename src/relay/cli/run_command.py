@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from relay.domain import ModelsError, PacketError, WorkPacket, load_work_packet
+from relay.domain import ModelsError, PacketError, RulesError, WorkPacket, load_work_packet
 from relay.drift.git import GitError, resolve_commit
 from relay.loop.agent import OpenCodeAgent
 from relay.loop.present import initial_prompt
@@ -20,6 +20,7 @@ from relay.loop.progress import Progress
 from relay.loop.publish import GitHubPublisher, PublishError, issue_title
 from relay.loop.record import RunLog, developer_identity, store_path
 from relay.loop.route import route
+from relay.loop.rules import committed_rules
 from relay.loop.steer import AgentSettings, Cascade, Console, run_packet
 from relay.loop.workspace import WorkspaceError, branch_name
 from relay.runtime.opencode import OpenCodeClient, OpenCodeError
@@ -80,6 +81,7 @@ def run_command(args: argparse.Namespace) -> tuple[str, int]:
         GitError,
         StoreError,
         ModelsError,
+        RulesError,
     ) as error:
         return f"relay run stopped: {error}\nRun store: {path}", 2
     except KeyboardInterrupt:
@@ -91,7 +93,7 @@ def run_command(args: argparse.Namespace) -> tuple[str, int]:
 def dry_run_command(args: argparse.Namespace) -> tuple[str, int]:
     try:
         return dry_run(args), 0
-    except (PacketError, WorkspaceError, ModelsError, GitError) as error:
+    except (PacketError, WorkspaceError, ModelsError, GitError, RulesError) as error:
         return f"relay run stopped: {error}", 2
 
 
@@ -100,7 +102,8 @@ def dry_run(args: argparse.Namespace) -> str:
     packet = load_work_packet(args.packet)
     base_sha = resolve_commit(args.repo, packet.base_sha)
     settings, cascade = choose_models(args, packet)
-    return format_plan(packet, base_sha, branch_name(packet), settings, cascade)
+    rules = committed_rules(args.repo, base_sha)
+    return format_plan(packet, base_sha, branch_name(packet), settings, cascade, rules)
 
 
 def format_plan(
@@ -109,6 +112,7 @@ def format_plan(
     branch: str,
     settings: AgentSettings,
     cascade: Cascade | None,
+    rules: tuple[str, ...] = (),
 ) -> str:
     """The route and first prompt a run would use, as plain text, without doing anything."""
     strong = cascade.strong if cascade is not None else None
@@ -124,7 +128,7 @@ def format_plan(
     ]
     if packet.cost_budget_usd is not None:
         lines.append(f"  Cost budget: ${packet.cost_budget_usd:.2f}")
-    lines += ["", "First prompt:", initial_prompt(packet)]
+    lines += ["", "First prompt:", initial_prompt(packet, rules)]
     return "\n".join(lines)
 
 

@@ -36,7 +36,9 @@ def dry_repo(repo: FixtureRepo, tmp_path: Path) -> tuple[FixtureRepo, Path]:
     return repo, packet
 
 
-def test_dry_run_prints_the_plan_and_creates_nothing(dry_repo, capsys):
+def test_dry_run_prints_the_plan_and_creates_nothing(
+    dry_repo: tuple[FixtureRepo, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     repo, packet = dry_repo
 
     assert main(["run", str(packet), "--repo", str(repo.path), "--dry-run"]) == 0
@@ -55,7 +57,9 @@ def test_dry_run_prints_the_plan_and_creates_nothing(dry_repo, capsys):
     assert not (repo.path / ".git" / "relay" / "runs.sqlite").exists()
 
 
-def test_dry_run_with_model_fixes_it_and_escalates_to_none(dry_repo, capsys):
+def test_dry_run_with_model_fixes_it_and_escalates_to_none(
+    dry_repo: tuple[FixtureRepo, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     repo, packet = dry_repo
 
     args = ["run", str(packet), "--repo", str(repo.path), "--dry-run", "--model", "p/m"]
@@ -67,9 +71,23 @@ def test_dry_run_with_model_fixes_it_and_escalates_to_none(dry_repo, capsys):
     assert "Cascade: on" in out
 
 
-def test_dry_run_with_no_cascade_turns_it_off(dry_repo, capsys):
+def test_dry_run_with_no_cascade_turns_it_off(
+    dry_repo: tuple[FixtureRepo, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     repo, packet = dry_repo
 
     assert main(["run", str(packet), "--repo", str(repo.path), "--dry-run", "--no-cascade"]) == 0
 
     assert "Cascade: off" in capsys.readouterr().out
+
+
+def test_dry_run_shows_the_committed_rules(
+    dry_repo: tuple[FixtureRepo, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, packet = dry_repo
+    base = repo.commit({".relay/rules.yaml": "rules:\n- text: annotate every test\n"}, "rules")
+    packet.write_text(PACKET.format(base=base))
+
+    assert main(["run", str(packet), "--repo", str(repo.path), "--dry-run"]) == 0
+
+    assert "- annotate every test" in capsys.readouterr().out

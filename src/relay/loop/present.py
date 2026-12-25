@@ -91,9 +91,12 @@ def format_reply(reply: str) -> str:
     return "\n".join(["", "  Agent's last message:", *(f"    {x}" for x in reply.splitlines())])
 
 
-def initial_prompt(packet: WorkPacket) -> str:
+def initial_prompt(packet: WorkPacket, rules: tuple[str, ...] = ()) -> str:
+    """The first prompt of a session; `rules` are the project's rules at the packet's base."""
     paths = "\n".join(f"- {path}" for path in packet.allowed_paths)
     commands = "\n".join(f"- `{command}`" for command in packet.acceptance_commands)
+    listed = "".join(f"- {' '.join(rule.split())}\n" for rule in rules)
+    ruled = f"Follow this project's rules, made by the developer:\n{listed}\n" if rules else ""
     return (
         f"{packet.goal}\n\n"
         f"Change only files matching:\n{paths}\n\n"
@@ -104,6 +107,7 @@ def initial_prompt(packet: WorkPacket) -> str:
         f"Put temporary files in {SCRATCH_DIRECTORY}/ at the root of the worktree; it is "
         "never committed.\n"
         f"{UNATTENDED}\n\n"
+        f"{ruled}"
         f"The work is accepted when these pass:\n{commands}\n"
     )
 

@@ -29,7 +29,9 @@ def card_repo(repo: FixtureRepo, tmp_path: Path) -> tuple[FixtureRepo, Path]:
     return repo, packet
 
 
-def test_clean_card_prints_and_exits_0(card_repo, capsys):
+def test_clean_card_prints_and_exits_0(
+    card_repo: tuple[FixtureRepo, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     repo, packet = card_repo
     repo.commit({"src/pkg/low/more.py": "y = 2\n"})
 
@@ -41,7 +43,9 @@ def test_clean_card_prints_and_exits_0(card_repo, capsys):
     assert "No drift findings." in out
 
 
-def test_blocking_card_exits_1(card_repo, capsys):
+def test_blocking_card_exits_1(
+    card_repo: tuple[FixtureRepo, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     repo, packet = card_repo
     repo.commit({"tests/test_low.py": "def test_low():\n    assert True\n"})
 
@@ -51,7 +55,7 @@ def test_blocking_card_exits_1(card_repo, capsys):
     assert "BLOCKING edited_test: existing test edited" in capsys.readouterr().out
 
 
-def test_json_card(card_repo, capsys):
+def test_json_card(card_repo: tuple[FixtureRepo, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, packet = card_repo
     repo.commit({"src/pkg/low/more.py": "y = 2\n"})
 
@@ -63,7 +67,9 @@ def test_json_card(card_repo, capsys):
     assert card["findings"] == []
 
 
-def test_head_picks_the_measured_commit(card_repo, capsys):
+def test_head_picks_the_measured_commit(
+    card_repo: tuple[FixtureRepo, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
     repo, packet = card_repo
     repo.commit({"src/pkg/low/more.py": "y = 2\n"})
     clean = repo.git("rev-parse", "HEAD")
@@ -75,5 +81,5 @@ def test_head_picks_the_measured_commit(card_repo, capsys):
     assert "No drift findings." in capsys.readouterr().out
 
 
-def test_unreadable_packet_exits_2(tmp_path: Path):
+def test_unreadable_packet_exits_2(tmp_path: Path) -> None:
     assert main(["drift", "card", str(tmp_path / "missing.yaml")]) == 2

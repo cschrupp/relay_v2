@@ -58,6 +58,7 @@ from relay.loop.present import (
 )
 from relay.loop.publish import Publisher, PullRequestLookup, branch_pull_request
 from relay.loop.record import RunLog, recover_pending
+from relay.loop.rules import committed_rules
 from relay.loop.spend import priced, spent_since, total_spend
 from relay.loop.workspace import (
     Workspace,
@@ -139,6 +140,7 @@ def run_packet(
     if log is not None:
         recover_pending(repo, log, console.confirm, console.show, find_pull_request)
     issue_title = issue_titles(packet.issue) if issue_titles and packet.issue else None
+    rules = committed_rules(repo, packet.base_sha)
     workspace = open_workspace(repo, packet)
     packet = packet.model_copy(update={"base_sha": workspace.base_sha})
     result = PacketResult(workspace.base_sha, workspace.branch)
@@ -149,6 +151,7 @@ def run_packet(
     run = Steering(
         workspace, packet, settings, agent, session, publisher, console, result, log, cascade, state
     )
+    run.rules = rules
     try:
         return steer(run)
     except Exception:
@@ -214,6 +217,7 @@ class Steering:
     spent_before: int = 0
     cost_before: Decimal = Decimal(0)
     before: Usage | None = None
+    rules: tuple[str, ...] = ()
 
     def tokens(self, shown: Shown) -> int:
         """Tokens spent on the packet so far, over every session."""
@@ -346,7 +350,7 @@ def take_step(run: Steering, number: int, shown: Shown, step: Step) -> str:
         run.workspace.path, strong.agent, strong.provider, strong.model, left, cost_left
     )
     run.session = run.agent.start(spec)
-    return escalation_prompt(run.packet, why, shown.card_text)
+    return escalation_prompt(run.packet, why, shown.card_text, run.rules)
 
 
 def ask_decision(run: Steering, number: int, shown: Shown) -> Accept | Redirect | Reject:
@@ -379,7 +383,7 @@ def conclude(run: Steering, decision: Accept | Reject, shown: Shown, number: int
 
 def steer(run: Steering) -> PacketResult:
     """Attempt and show the card; let the cascade or the developer decide; repeat."""
-    prompt = initial_prompt(run.packet)
+    prompt = initial_prompt(run.packet, run.rules)
     while True:
         number = len(run.result.cards) + 1
         shown = show_attempt(run, number, prompt)
