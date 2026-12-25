@@ -83,10 +83,12 @@ def add_stale_days(parser: argparse.ArgumentParser) -> None:
 
 
 def try_report(args: argparse.Namespace) -> tuple[DriftReport | None, str | None]:
-    """The structural report, or None and the reason it could not run."""
+    """The structural report, or None and why it was skipped; a given --root never skips."""
     try:
         return build_report(args.repo, args.rev, args.root, args.budget), None
     except DriftError as error:
+        if args.root is not None:
+            raise
         return None, str(error)
 
 
