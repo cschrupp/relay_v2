@@ -100,7 +100,8 @@ def test_each_session_names_its_own_agent_provider_and_model(fake: FakeOpenCode)
     assert client.create_session(reviewer) == SESSION
 
     location = {"directory": "/work/repo"}
-    permissions = [{"action": "question", "resource": "*", "effect": "deny"}]
+    denied = ("question", "subagent")
+    permissions = [{"action": tool, "resource": "*", "effect": "deny"} for tool in denied]
     assert fake.bodies("/api/session") == [
         {
             "agent": "implementer",

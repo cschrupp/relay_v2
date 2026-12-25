@@ -38,6 +38,7 @@ from relay.loop.cascade import (
     Cascade,
     CascadeState,
     Step,
+    developer_decides,
     escalation_prompt,
     next_step,
     retry_prompt,
@@ -245,6 +246,7 @@ class Shown:
     record: RunRecord
     usage: Usage
     retry: str | None = None
+    reply: str = ""
 
     @property
     def needs_reason(self) -> bool:
@@ -297,17 +299,17 @@ def show_attempt(run: Steering, number: int, prompt: str) -> Shown:
     if run.log is not None:
         run.log.attempt(number, record, card)
     failing = failing_reason(card, checks)
-    return Shown(card, card_text, failing, record, usage, retry_reason(card, checks))
+    retry = retry_reason(card, checks)
+    return Shown(card, card_text, failing, record, usage, retry, turn.reply)
 
 
 def automatic_step(run: Steering, shown: Shown) -> Step | None:
     """The cascade's step for this attempt, or None when the developer decides."""
     if run.cascade is None or shown.failing is None:
         return None
-    if shown.retry is None:
-        run.console.show(
-            "Relay: edited tests or rules need your judgment, not a retry; you decide."
-        )
+    handed_over = developer_decides(shown.retry, shown.reply)
+    if handed_over is not None:
+        run.console.show(f"Relay: {handed_over}")
         return None
     step = next_step(run.cascade, run.state)
     spent = run.budget_spent(shown)

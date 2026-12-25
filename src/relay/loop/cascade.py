@@ -4,7 +4,8 @@ An attempt is not good enough when an acceptance check fails or the card has a b
 finding; warnings never are, they always go to the developer. Blocking findings about
 edited tests or rule files (`HANDS_OFF`) go to the developer too, not to an automatic
 retry: some edits are legitimate (a schema version bump), and a retry pushes the agent to
-bend the architecture to avoid them. Otherwise, without asking:
+bend the architecture to avoid them. So does an attempt whose final reply has a line
+"QUESTION: ...": only the developer can answer it. Otherwise, without asking:
 1. retry once on the same model, with the card as feedback;
 2. if that fails too, escalate once from the cheap tier to the strong one, in a new
    session on the same branch.
@@ -13,6 +14,7 @@ Each step is recorded as a decision made by Relay. Without a cascade (`--no-casc
 every card goes to the developer.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -22,6 +24,8 @@ from relay.loop.present import UNATTENDED, initial_prompt
 
 Step = Literal["retry", "escalate"]
 HANDS_OFF = frozenset({"edited_test", "edited_rule"})
+# The marker the prompts ask for (bold allowed); question marks alone never count.
+QUESTION = re.compile(r"^\s*(\*\*)?QUESTION:", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,15 @@ def retry_reason(card: DriftCard, checks: list[CheckResult]) -> str | None:
         return "acceptance checks failed"
     if any(f.severity == "blocking" and f.kind not in HANDS_OFF for f in card.findings):
         return "the drift card has blocking findings"
+    return None
+
+
+def developer_decides(retry: str | None, reply: str) -> str | None:
+    """Why a failing attempt goes to the developer rather than the cascade; else None."""
+    if QUESTION.search(reply):
+        return "the agent asked a question; you decide."
+    if retry is None:
+        return "edited tests or rules need your judgment, not a retry; you decide."
     return None
 
 

@@ -13,7 +13,7 @@ REPLY_START, REPLY_END = 500, 1000
 UNATTENDED = (
     "You run unattended: nobody can answer a question or approve a permission during the "
     "turn. If you cannot go on without an answer, stop and state the question in your final "
-    "reply; the developer reads it."
+    'reply, which must then start with a line "QUESTION: ..."; the developer reads it.'
 )
 CLAUSE_END = re.compile(r":\s|\.\s|;\s|\n|\.$")
 
