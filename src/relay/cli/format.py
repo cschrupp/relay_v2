@@ -4,6 +4,7 @@ from relay.drift.history import DriftHistory
 from relay.drift.hygiene import Hygiene
 from relay.drift.report import DriftReport
 from relay.drift.tidy import TidyAction
+from relay.drift.workspace import Workspace
 
 SHOWN_FUNCTIONS = 10
 SUBJECT_WIDTH = 60
@@ -77,6 +78,32 @@ def format_hygiene(hygiene: Hygiene) -> str:
         f"  Extra worktrees: {len(hygiene.worktrees)} ({prunable} prunable)",
     ]
     lines += [f"  Drift: {finding.message}" for finding in hygiene.findings]
+    return "\n".join(lines)
+
+
+def format_size(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{size} B"
+
+
+def format_workspace(workspace: Workspace, rev: str) -> str:
+    """Render the workspace section; it always describes the working tree."""
+    note = (
+        f" (working tree as on disk, not {rev})" if rev != "HEAD" else " (working tree as on disk)"
+    )
+    untracked = sum(found.files for found in workspace.untracked)
+    lines = [f"Workspace{note}", f"  Untracked files: {untracked}"]
+    lines += [f"    {found.files:>6}  {found.folder}" for found in workspace.untracked]
+    lines.append(f"  Stray environments: {len(workspace.environments)}")
+    lines += [f"    {folder}" for folder in workspace.environments]
+    lines.append(f"  Temp-pattern folders: {len(workspace.temp_folders)}")
+    lines += [f"    {folder}" for folder in workspace.temp_folders]
+    lines.append(f"  Largest ignored folders: {len(workspace.ignored)}")
+    lines += [f"    {format_size(found.bytes):>10}  {found.folder}" for found in workspace.ignored]
     return "\n".join(lines)
 
 
