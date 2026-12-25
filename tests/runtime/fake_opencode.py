@@ -40,6 +40,7 @@ class FakeOpenCode:
         self.html_paths: set[str] = set()
         self.resolved = False
         self.empty_agent_lists = 0
+        self.builtin_only_lists = 0
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -78,7 +79,10 @@ class FakeOpenCode:
         """Empty until the directory is resolved and `empty_agent_lists` answers have passed."""
         loading = not self.resolved or self.empty_agent_lists > 0
         self.empty_agent_lists = max(0, self.empty_agent_lists - 1)
-        rows = [] if loading else [{"id": a, "name": a} for a in self.agents]
+        builtin_only = self.builtin_only_lists > 0
+        self.builtin_only_lists = max(0, self.builtin_only_lists - 1)
+        names = ["build"] if builtin_only else self.agents
+        rows = [] if loading else [{"id": a, "name": a} for a in names]
         return httpx.Response(200, json={"data": rows})
 
     def resolve(self) -> httpx.Response:

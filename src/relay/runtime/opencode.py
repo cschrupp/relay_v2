@@ -256,12 +256,13 @@ class OpenCodeClient:
             )
         return str(version)
 
-    def agents(self, directory: Path) -> list[str]:
+    def agents(self, directory: Path, wanted: str | None = None) -> list[str]:
         """Agents OpenCode knows for a directory, including the project's own.
 
         The server loads a directory lazily: until `GET /location` has resolved it,
-        `GET /agent` answers an empty list, and the load can outlast that request. So the
-        list is polled until agents appear, for `agent_wait_seconds`.
+        `GET /agent` answers an empty list, and the built-in agents load before the
+        project's `.opencode/agents/`. So the list is polled until the `wanted` agent
+        appears (any agent, if none is named), for `agent_wait_seconds`.
         """
         query = {"location[directory]": str(directory)}
         self.request("GET", "/location", query)
@@ -270,27 +271,32 @@ class OpenCodeClient:
             rows = as_object(self.request("GET", "/agent", query)).get("data")
             listed = cast(list[object], rows) if isinstance(rows, list) else []
             names = [str(as_object(row).get("id")) for row in listed]
-            if names:
+            if names if wanted is None else wanted in names:
                 return names
             if time.monotonic() >= deadline:
-                raise OpenCodeError(
-                    f"OpenCode listed no agents for {directory} within {self.agent_wait_seconds:g}"
-                    " s; its location may not have loaded. Try again, or read the server's log"
-                    " (`opencode serve --print-logs`)"
-                )
+                raise OpenCodeError(self.missing_agent(directory, wanted, names))
             time.sleep(AGENT_POLL_SECONDS)
+
+    def missing_agent(self, directory: Path, wanted: str | None, names: list[str]) -> str:
+        waited = f"within {self.agent_wait_seconds:g} s"
+        if not names:
+            return (
+                f"OpenCode listed no agents for {directory} {waited}"
+                + (f" (waiting for {wanted!r})" if wanted else "")
+                + "; its location may not have loaded. Try again, or read the server's log"
+                " (`opencode serve --print-logs`)"
+            )
+        return (
+            f"OpenCode has no agent {wanted!r} here {waited} (listed: {', '.join(sorted(names))});"
+            " check the name and `.opencode/agents/`"
+        )
 
     def create_session(self, spec: SessionSpec) -> str:
         """Create a session with the spec's agent, provider and model; return its id.
 
-        OpenCode accepts unknown agent names silently, so the agent is checked first.
+        OpenCode accepts unknown agent names silently, so the agent is awaited first.
         """
-        known = self.agents(spec.directory)
-        if spec.agent not in known:
-            available = ", ".join(sorted(known)) or "none"
-            raise OpenCodeError(
-                f"OpenCode has no agent {spec.agent!r} here (available: {available})"
-            )
+        self.agents(spec.directory, spec.agent)
         body = {
             "agent": spec.agent,
             "model": {"id": spec.model, "providerID": spec.provider},

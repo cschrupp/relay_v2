@@ -18,6 +18,8 @@ given, never in this file.
   issue does not settle.
 - Never merge pull requests or push to main; the human merges.
 - Stage files by explicit path; never `git add -A` or `git add .`.
+- Never stack pull requests: always branch from main. Squash merges make a PR built
+  on another PR's branch conflict once the base merges; wait for the base to merge.
 
 ## Architecture
 

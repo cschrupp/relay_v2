@@ -149,9 +149,38 @@ def test_a_directory_that_never_loads_is_a_clear_error(
     assert fake.bodies("/api/session") == []
 
 
-def test_unknown_agent_is_rejected_before_creating_a_session(fake: FakeOpenCode) -> None:
+def test_the_requested_agent_is_awaited_not_just_any_agent(
+    fake: FakeOpenCode, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Built-ins load before `.opencode/agents/`: a list with `build` alone is not ready."""
+    monkeypatch.setattr("relay.runtime.opencode.AGENT_POLL_SECONDS", 0.001)
+    fake.builtin_only_lists = 3
+
+    assert client_for(fake).create_session(SPEC) == SESSION
+
+    assert fake.paths().count("GET /api/agent") == 4
+
+
+def test_a_project_agent_that_never_appears_is_named_with_what_was_listed(
+    fake: FakeOpenCode, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("relay.runtime.opencode.AGENT_POLL_SECONDS", 0.001)
+    fake.builtin_only_lists = 10**6
+    client = OpenCodeClient("http://opencode.test", fake.transport(), agent_wait_seconds=0.05)
+
+    with pytest.raises(OpenCodeError, match=r"no agent 'implementer' here within 0.05 s.*build"):
+        client.create_session(SPEC)
+
+    assert fake.bodies("/api/session") == []
+
+
+def test_unknown_agent_is_rejected_before_creating_a_session(
+    fake: FakeOpenCode, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("relay.runtime.opencode.AGENT_POLL_SECONDS", 0.001)
+    client = OpenCodeClient("http://opencode.test", fake.transport(), agent_wait_seconds=0.05)
     with pytest.raises(OpenCodeError, match="no agent 'implementr'.*implementer"):
-        client_for(fake).create_session(SessionSpec(Path("/work/repo"), "implementr", "p", "m"))
+        client.create_session(SessionSpec(Path("/work/repo"), "implementr", "p", "m"))
 
     assert fake.bodies("/api/session") == []
 
