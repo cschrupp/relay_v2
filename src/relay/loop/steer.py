@@ -49,6 +49,7 @@ from relay.loop.decide import parse_decision as parse_decision
 from relay.loop.present import (
     Spend,
     format_card,
+    format_reply,
     initial_prompt,
     pull_request_body,
     pull_request_title,
@@ -278,7 +279,7 @@ def show_attempt(run: Steering, number: int, prompt: str) -> Shown:
         spent.cache_write_tokens,
     )
     card_text = format_card(card, checks, turn.failure, spend)
-    run.console.show(card_text)
+    run.console.show(card_text + format_reply(turn.reply))
     run.result.cards.append(card)
     record = RunRecord(
         provider=run.settings.provider,

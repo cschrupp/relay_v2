@@ -18,7 +18,7 @@ from typing import Literal
 
 from relay.domain import DriftCard, Tier, TokenPrice, WorkPacket
 from relay.loop.checks import CheckResult
-from relay.loop.present import initial_prompt
+from relay.loop.present import UNATTENDED, initial_prompt
 
 Step = Literal["retry", "escalate"]
 HANDS_OFF = frozenset({"edited_test", "edited_rule"})
@@ -73,7 +73,7 @@ def retry_prompt(why: str, card_text: str) -> str:
     return (
         f"Your last attempt is not done: {why}.\n\n"
         f"Drift card of your last attempt:\n{card_text}\n\n"
-        "Fix it. Continue the same task on the same branch."
+        f"Fix it. Continue the same task on the same branch. {UNATTENDED}"
     )
 
 

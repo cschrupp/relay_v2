@@ -41,6 +41,11 @@ class FakeOpenCode:
         self.resolved = False
         self.empty_agent_lists = 0
         self.builtin_only_lists = 0
+        self.permissions: list[dict[str, Any]] = []
+        self.forms: list[dict[str, Any]] = []
+        self.messages: list[dict[str, Any]] = []
+        self.children: list[str] = []
+        self.interrupted: list[str] = []
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -58,6 +63,8 @@ class FakeOpenCode:
             return httpx.Response(200, headers={"content-type": "text/html"}, text="<html></html>")
         if path in self.status_overrides:
             return httpx.Response(self.status_overrides[path], json={"message": "refused"})
+        if (answer := self.unattended(request.method, path)) is not None:
+            return answer
         routes = {
             "/api/info": lambda: httpx.Response(200, json={"version": self.version, "pid": 1}),
             "/api/location": self.resolve,
@@ -66,14 +73,30 @@ class FakeOpenCode:
             "/api/event": self.stream,
             f"/api/session/{SESSION}/prompt": lambda: httpx.Response(200, json={"data": {}}),
             "/api/session/active": self.active,
-            f"/api/session/{SESSION}/interrupt": lambda: httpx.Response(
-                200, json={"interrupted": True}
-            ),
             f"/api/session/{SESSION}": lambda: httpx.Response(
                 200, json={"data": {"id": SESSION, **self.session}}
             ),
         }
         return routes[path]() if path in routes else httpx.Response(404, json={"message": "no"})
+
+    def unattended(self, method: str, path: str) -> httpx.Response | None:
+        """What waits for an answer, the replies to it, messages, subagents and interrupts."""
+        lists = {
+            "/api/permission/request": self.permissions,
+            "/api/form": self.forms,
+            f"/api/session/{SESSION}/message": self.messages[-1:],
+            "/api/session": [{"id": child} for child in self.children],
+        }
+        if method == "GET" and path in lists:
+            return httpx.Response(200, json={"data": lists[path]})
+        if path.endswith("/interrupt"):
+            self.interrupted.append(path.split("/")[3])
+            return httpx.Response(200, json={"interrupted": True})
+        if "/permission/" in path or "/form/" in path:
+            waiting = self.permissions if "/permission/" in path else self.forms
+            waiting[:] = [row for row in waiting if f"/{row['id']}" not in path]
+            return httpx.Response(204)
+        return None
 
     def agent_list(self) -> httpx.Response:
         """Empty until the directory is resolved and `empty_agent_lists` answers have passed."""
@@ -109,4 +132,5 @@ class FakeOpenCode:
     def active(self) -> httpx.Response:
         busy = self.busy_checks > 0
         self.busy_checks -= 1
-        return httpx.Response(200, json={"data": {SESSION: {"type": "running"}} if busy else {}})
+        running = [*self.children, SESSION] if busy else self.children
+        return httpx.Response(200, json={"data": {s: {"type": "running"} for s in running}})

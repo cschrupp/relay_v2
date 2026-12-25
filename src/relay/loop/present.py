@@ -9,6 +9,12 @@ from relay.loop.checks import CheckResult
 from relay.loop.workspace import SCRATCH_DIRECTORY
 
 TITLE_LENGTH = 70
+REPLY_START, REPLY_END = 500, 1000
+UNATTENDED = (
+    "You run unattended: nobody can answer a question or approve a permission during the "
+    "turn. If you cannot go on without an answer, stop and state the question in your final "
+    "reply; the developer reads it."
+)
 CLAUSE_END = re.compile(r":\s|\.\s|;\s|\n|\.$")
 
 
@@ -72,6 +78,19 @@ def format_card(
     return "\n".join(lines)
 
 
+def format_reply(reply: str) -> str:
+    """The agent's last message to show under the card; "" when there is none.
+
+    A long one keeps its start and, since questions come last, more of its end.
+    """
+    if not reply:
+        return ""
+    if len(reply) > REPLY_START + REPLY_END:
+        cut = len(reply) - REPLY_START - REPLY_END
+        reply = f"{reply[:REPLY_START]}\n[... {cut:,} characters ...]\n{reply[-REPLY_END:]}"
+    return "\n".join(["", "  Agent's last message:", *(f"    {x}" for x in reply.splitlines())])
+
+
 def initial_prompt(packet: WorkPacket) -> str:
     paths = "\n".join(f"- {path}" for path in packet.allowed_paths)
     commands = "\n".join(f"- `{command}`" for command in packet.acceptance_commands)
@@ -83,7 +102,8 @@ def initial_prompt(packet: WorkPacket) -> str:
         "Do not edit existing tests or rule files (.importlinter, .relay/); they are "
         "read-only. Do not add dependencies.\n"
         f"Put temporary files in {SCRATCH_DIRECTORY}/ at the root of the worktree; it is "
-        "never committed.\n\n"
+        "never committed.\n"
+        f"{UNATTENDED}\n\n"
         f"The work is accepted when these pass:\n{commands}\n"
     )
 
@@ -92,7 +112,7 @@ def redirect_prompt(text: str, card_text: str) -> str:
     return (
         f"The developer redirects: {text}\n\n"
         f"Drift card of your last attempt:\n{card_text}\n\n"
-        "Continue the same task on the same branch."
+        f"Continue the same task on the same branch. {UNATTENDED}"
     )
 
 
