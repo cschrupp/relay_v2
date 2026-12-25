@@ -47,10 +47,7 @@ def test_turn_is_summarized_in_one_line() -> None:
 
     agent.turn(agent.start(SessionSpec(Path("/w"), "implementer", "p", "m")), "go")
 
-    assert shown == [
-        "  Agent: 5 tool calls (edit 2, read 1, write 1, bash 1); files edited: "
-        "src/relay/cli/main.py, tests/cli/test_cli_version.py, /elsewhere/x.py"
-    ]
+    assert shown == ["  Agent: 5 tool calls (edit 2, read 1, write 1, bash 1)"]
 
 
 def test_spend_text() -> None:

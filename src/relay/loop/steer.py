@@ -31,8 +31,8 @@ from relay.domain import (
     WorkPacket,
 )
 from relay.domain.steer import Outcome
-from relay.drift.card import build_card
-from relay.loop.agent import Agent, TurnResult
+from relay.loop.agent import Agent
+from relay.loop.attempt import attempt
 from relay.loop.cascade import (
     AgentSettings,
     Cascade,
@@ -44,7 +44,7 @@ from relay.loop.cascade import (
     retry_prompt,
     retry_reason,
 )
-from relay.loop.checks import CheckResult, run_checks
+from relay.loop.checks import CheckResult
 from relay.loop.decide import Console, decide, unrecorded
 from relay.loop.decide import parse_decision as parse_decision
 from relay.loop.present import (
@@ -63,11 +63,8 @@ from relay.loop.spend import priced, spent_since, total_spend
 from relay.loop.workspace import (
     Workspace,
     close_workspace,
-    commit_attempt,
     has_work,
     open_workspace,
-    protect,
-    unprotect,
 )
 from relay.runtime.opencode import SessionSpec, Usage
 from relay.store.runs import StoreError
@@ -88,26 +85,6 @@ class PacketResult:
     rules: list[str] = field(default_factory=lambda: [])
     pull_request: str | None = None
     title: str = ""
-
-
-def attempt(
-    workspace: Workspace,
-    packet: WorkPacket,
-    agent: Agent,
-    session: str,
-    prompt: str,
-    title: str,
-    number: int,
-) -> tuple[DriftCard, list[CheckResult], TurnResult]:
-    """One agent turn with tests and rules read-only, committed and measured."""
-    protected = protect(workspace)
-    try:
-        turn = agent.turn(session, prompt)
-    finally:
-        unprotect(protected)
-    head = commit_attempt(workspace, f"relay: {title} (attempt {number})")
-    card = build_card(workspace.path, packet, head)
-    return card, run_checks(workspace.path, packet.acceptance_commands), turn
 
 
 def record_failure(log: RunLog | None) -> None:
@@ -268,9 +245,10 @@ def failing_reason(card: DriftCard, checks: list[CheckResult]) -> str | None:
 
 def show_attempt(run: Steering, number: int, prompt: str) -> Shown:
     """Run one attempt, show its card with what it cost, and record it."""
-    card, checks, turn = attempt(
+    card, checks, turn, files = attempt(
         run.workspace, run.packet, run.agent, run.session, prompt, run.result.title, number
     )
+    run.console.show(f"  Files changed: {', '.join(files) or 'none'}")
     usage = run.agent.usage(run.session)
     spent = spent_since(usage, run.before)
     run.before = usage
