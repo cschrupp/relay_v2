@@ -4,8 +4,9 @@ Findings, in card order: new import cycles, layer violations against the base
 commit's `.importlinter`, functions over budget (new or grown), net lines against the
 packet's estimate, files outside the allowed paths, added files that match none of the
 base commit's `layout` patterns in `.relay/rules.yaml`, new dependencies in
-`pyproject.toml`, existing test files edited or deleted, and rule files changed
-(`.importlinter`, anything under `.relay/`).
+`pyproject.toml`, existing test files edited or deleted, rule files changed
+(`.importlinter`, anything under `.relay/`), and added blocks of code that repeat
+elsewhere in the result.
 
 Net lines count Python files only, split into tests (by `is_test_path`) and source.
 A count drifts when it exceeds the estimate by more than a quarter, and by at least
@@ -29,6 +30,7 @@ from relay.domain import (
 from relay.domain.card import Severity
 from relay.domain.rules import RULES_PATH
 from relay.drift.dependencies import declared_dependencies
+from relay.drift.duplication import duplication_findings
 from relay.drift.git import Change, diff_changes, read_optional, resolve_commit
 from relay.drift.layers import Contracts, layer_violations, parse_contracts
 from relay.drift.report import (
@@ -244,6 +246,7 @@ def build_card(
         *dependency_findings(repo, base, result),
         *test_findings(changes),
         *rule_findings(changes),
+        *duplication_findings(repo, base, result, changes),
     ]
     return DriftCard(
         base_sha=base,

@@ -16,6 +16,7 @@ FindingKind = Literal[
     "new_dependency",
     "edited_test",
     "edited_rule",
+    "duplication",
     "unsupported_rule",
     "branch_budget",
 ]
