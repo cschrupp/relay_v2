@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 
-from relay.domain import ModelsError, PacketError, WorkPacket, load_work_packet
+from relay.domain import ModelsError, PacketError, RulesError, WorkPacket, load_work_packet
 from relay.drift.git import GitError
 from relay.loop.agent import OpenCodeAgent
 from relay.loop.progress import Progress
@@ -71,6 +71,7 @@ def run_command(args: argparse.Namespace) -> tuple[str, int]:
         GitError,
         StoreError,
         ModelsError,
+        RulesError,
     ) as error:
         return f"relay run stopped: {error}\nRun store: {path}", 2
     except KeyboardInterrupt:

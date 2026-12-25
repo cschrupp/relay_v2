@@ -90,9 +90,11 @@ def retry_prompt(why: str, card_text: str) -> str:
     )
 
 
-def escalation_prompt(packet: WorkPacket, why: str, card_text: str) -> str:
+def escalation_prompt(
+    packet: WorkPacket, why: str, card_text: str, rules: tuple[str, ...] = ()
+) -> str:
     return (
-        f"{initial_prompt(packet)}\n"
+        f"{initial_prompt(packet, rules)}\n"
         f"A cheaper model already worked on this branch and stopped short: {why}.\n"
         f"Drift card of its last attempt:\n{card_text}\n\n"
         "Start from the branch as it is; keep what is right and fix the rest."

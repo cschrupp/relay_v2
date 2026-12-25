@@ -1,6 +1,8 @@
 """Turn a steering correction into a rule ("make this a rule").
 
-Every rule is appended to `.relay/rules.yaml` in the developer's working tree. A rule of
+Every rule is appended to `.relay/rules.yaml` in the developer's working tree. The rules
+committed at a packet's base are part of the agent's first prompt; that is all a text rule
+does, so the developer is told that no check enforces it. A rule of
 the form "<module> must not import <module>" also becomes a two-layer import-linter
 contract (the imported module above the importer), which is shown to the developer and
 appended to `.importlinter` only after they confirm. Nothing is committed: the developer
@@ -17,8 +19,20 @@ import yaml
 from relay.domain import parse_rules
 from relay.domain.rules import RULES_PATH
 from relay.drift.card import LAYER_CONFIG
+from relay.drift.git import read_optional
 
 IMPORT_RULE = re.compile(r"^\s*([A-Za-z_][\w.]*)\s+must not import\s+([A-Za-z_][\w.]*)\s*$")
+
+NOT_ENFORCED = (
+    f"Agents will see this rule once {RULES_PATH} is committed and a packet starts from that"
+    " commit, but no check enforces it yet. Consider turning it into one: a lint rule, a test"
+    " or an import contract."
+)
+
+
+def committed_rules(repo: Path, base: str) -> tuple[str, ...]:
+    """The rules in `.relay/rules.yaml` at a packet's base, in the developer's words."""
+    return tuple(note.text for note in parse_rules(read_optional(repo, base, RULES_PATH)).rules)
 
 
 def append_rule_note(repo: Path, text: str) -> Path:
@@ -57,6 +71,7 @@ def apply_rule(
     show(f"Added to {RULES_PATH}: {spec}")
     contract = import_contract(spec)
     if contract is None:
+        show(NOT_ENFORCED)
         return changed
     show(f"Proposed addition to {LAYER_CONFIG}:{contract}")
     if confirm(f"Append this contract to {LAYER_CONFIG}? [y/N] "):
@@ -65,4 +80,6 @@ def apply_rule(
             file.write(contract)
         changed.append(path)
         show(f"Appended to {LAYER_CONFIG}.")
+    else:
+        show(NOT_ENFORCED)
     return changed
