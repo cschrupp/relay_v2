@@ -87,6 +87,32 @@ def test_pull_request_body_keeps_the_goal_and_shows_the_total(repo: Path) -> Non
     assert f"Agent: {SPEND.text()} over 2 attempt(s)" in body
 
 
+@pytest.mark.parametrize(
+    ("command", "answer", "accepted"),
+    [
+        (
+            "false",
+            "accept known failure",
+            "Accepted with blocking findings or failed checks: known",
+        ),
+        ("true", "accept looks good", "Accepted: looks good"),
+        ("true", "accept", None),
+    ],
+)
+def test_the_body_says_what_was_accepted(
+    repo: Path, command: str, answer: str, accepted: str | None
+) -> None:
+    work, publisher = packet(repo, acceptance_commands=(command,)), FakePublisher()
+
+    run_packet(repo, work, SETTINGS, FakeAgent({}), publisher, ScriptedConsole(answer))
+
+    [(_, _, body)] = publisher.published
+    if accepted is None:
+        assert "Accepted" not in body
+    else:
+        assert f"\n\n{accepted}" in body
+
+
 def test_run_shows_spend_on_the_card_and_titles_from_the_issue(repo: Path) -> None:
     console = ScriptedConsole("redirect smaller", "accept")
     publisher = FakePublisher()
