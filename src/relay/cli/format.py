@@ -6,7 +6,7 @@ from relay.drift.history import DriftHistory
 from relay.drift.hygiene import Hygiene
 from relay.drift.report import DriftReport
 from relay.drift.tidy import TidyAction
-from relay.drift.tidyfiles import FileTidyPlan
+from relay.drift.tidyfiles import FileTidyPlan, KeptFile
 from relay.drift.workspace import Workspace
 
 SHOWN_FUNCTIONS = 10
@@ -126,27 +126,45 @@ def format_tidy(actions: list[TidyAction], prs_known: bool, applying: bool) -> l
     return lines
 
 
-def format_tidy_files(plan: FileTidyPlan, include_ignored: bool) -> list[str]:
-    """Render the file tidy plan: one line per folder, then the total."""
-    if not plan.paths:
-        return ["Nothing to tidy."]
-    kind = "untracked files (including ignored)" if include_ignored else "untracked files"
-    lines = [f"Dry run: {len(plan.paths)} {kind} can go"]
-    lines += [
-        f"  {group.files:>6}  {format_size(group.bytes):>10}  {group.folder}"
-        for group in plan.groups
+def format_skipped(skipped: tuple[str, ...]) -> list[str]:
+    """Render nested repositories, which are never archived or removed."""
+    if not skipped:
+        return []
+    return ["Skipped (nested repository, never archived or removed):"] + [
+        f"  {path}" for path in skipped
     ]
-    lines.append(f"Total: {len(plan.paths)} files, {format_size(plan.bytes)}")
-    lines.append("Nothing was changed. --apply archives these files first, then removes them.")
-    return lines
+
+
+def format_tidy_files(plan: FileTidyPlan, include_ignored: bool) -> list[str]:
+    """Render the file tidy plan: one line per folder, the total, then any skips."""
+    lines: list[str] = []
+    if plan.paths:
+        kind = "untracked files (including ignored)" if include_ignored else "untracked files"
+        lines.append(f"Dry run: {len(plan.paths)} {kind} can go")
+        lines += [
+            f"  {group.files:>6}  {format_size(group.bytes):>10}  {group.folder}"
+            for group in plan.groups
+        ]
+        lines.append(f"Total: {len(plan.paths)} files, {format_size(plan.bytes)}")
+        lines.append("Nothing was changed. --apply archives these files first, then removes them.")
+    else:
+        lines.append("Nothing to tidy.")
+    return lines + format_skipped(plan.skipped)
 
 
 def format_tidy_files_applied(
-    plan: FileTidyPlan, repo: Path, archive: Path, removed: int
+    plan: FileTidyPlan,
+    repo: Path,
+    archive: Path,
+    removed: int,
+    kept: tuple[KeptFile, ...],
 ) -> list[str]:
-    """Render what `tidy --files --apply` archived and removed, and how to restore it."""
-    return [
+    """Render what apply archived and removed, what it kept, and how to restore."""
+    lines = [
         f"Archived {len(plan.paths)} files ({format_size(plan.bytes)}) to {archive}",
-        f"Removed {len(plan.paths)} files and {removed} empty folders.",
-        f"Restore with: tar -xzf {archive} -C {repo}",
+        f"Removed {len(plan.paths) - len(kept)} files and {removed} empty folders.",
     ]
+    lines += [f"Kept {found.path}: {found.reason}" for found in kept]
+    lines += format_skipped(plan.skipped)
+    lines.append(f"Restore with: tar -xzf {archive} -C {repo}")
+    return lines

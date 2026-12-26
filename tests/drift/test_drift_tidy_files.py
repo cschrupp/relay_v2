@@ -6,6 +6,7 @@ import pytest
 
 from conftest import FixtureRepo
 from relay.cli.main import main
+from relay.drift import tidyfiles
 from relay.drift.tidyfiles import FileGroup, plan_files
 
 GITIGNORE = "big/\nnode_modules/\n.venv/\n"
@@ -140,3 +141,76 @@ def test_nothing_to_tidy_says_so_and_writes_no_archive(
     assert code == 0
     assert "Nothing to tidy." in capsys.readouterr().out
     assert not (common(repo) / "relay").exists()
+
+
+def test_file_edited_after_archiving_is_kept(
+    repo: FixtureRepo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo.commit({"README.md": "hi\n"})
+    write(repo.path, {"edited.txt": "original\n", "gone.txt": "g\n"})
+    real_write = tidyfiles.write_archive
+
+    def edit_after_archive(repo_path: Path, paths: tuple[str, ...], archive: Path) -> None:
+        real_write(repo_path, paths, archive)
+        (repo_path / "edited.txt").write_text("changed after archiving\n")
+
+    monkeypatch.setattr(tidyfiles, "write_archive", edit_after_archive)
+
+    code = main(["tidy", str(repo.path), "--files", "--apply"])
+
+    out = capsys.readouterr().out
+    assert code == 2
+    assert (repo.path / "edited.txt").read_text() == "changed after archiving\n"
+    assert not (repo.path / "gone.txt").exists()
+    assert "Kept edited.txt: changed since it was archived" in out
+    archive = common(repo) / "relay" / "archive" / f"{datetime.now(UTC).date()}.tar.gz"
+    with tarfile.open(archive) as bundle:
+        assert bundle.extractfile("edited.txt").read() == b"original\n"
+
+
+def test_unremovable_file_is_kept_and_reported(
+    repo: FixtureRepo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo.commit({"README.md": "hi\n"})
+    write(repo.path, {"stuck.txt": "s\n", "gone.txt": "g\n"})
+    real_unlink = Path.unlink
+
+    def guarded_unlink(self: Path, *args: object, **kwargs: object) -> None:
+        if self.name == "stuck.txt":
+            raise PermissionError("read-only directory")
+        real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", guarded_unlink)
+
+    code = main(["tidy", str(repo.path), "--files", "--apply"])
+
+    out = capsys.readouterr().out
+    assert code == 2
+    assert (repo.path / "stuck.txt").exists()
+    assert not (repo.path / "gone.txt").exists()
+    assert "Kept stuck.txt: could not be removed" in out
+
+
+def test_nested_repository_is_skipped(
+    repo: FixtureRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.commit({"README.md": "hi\n"})
+    write(repo.path, {"notes.txt": "n\n"})
+    repo.git("init", "-q", "-b", "main", "inner")
+    (repo.path / "inner" / "inner.txt").write_text("i\n")
+
+    code = main(["tidy", str(repo.path), "--files"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "Dry run: 1 untracked files can go" in out
+    assert "Skipped (nested repository" in out and "inner/" in out
+
+    code = main(["tidy", str(repo.path), "--files", "--apply"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert not (repo.path / "notes.txt").exists()
+    assert (repo.path / "inner" / "inner.txt").exists()
+    assert "Skipped (nested repository" in out and "inner/" in out
+    archive = common(repo) / "relay" / "archive" / f"{datetime.now(UTC).date()}.tar.gz"
+    with tarfile.open(archive) as bundle:
+        assert set(bundle.getnames()) == {"notes.txt"}

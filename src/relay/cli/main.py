@@ -120,8 +120,9 @@ def run_tidy_files(args: argparse.Namespace) -> tuple[str, int]:
     plan = plan_files(args.repo, args.include_ignored)
     if not args.apply or not plan.paths:
         return "\n".join(format_tidy_files(plan, args.include_ignored)), 0
-    archive, removed = apply_files(args.repo, plan, datetime.now(UTC).date())
-    return "\n".join(format_tidy_files_applied(plan, args.repo, archive, removed)), 0
+    archive, kept, removed = apply_files(args.repo, plan, datetime.now(UTC).date())
+    lines = format_tidy_files_applied(plan, args.repo, archive, removed, kept)
+    return "\n".join(lines), 2 if kept else 0
 
 
 def run_tidy(args: argparse.Namespace) -> tuple[str, int]:
