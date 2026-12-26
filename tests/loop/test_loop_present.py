@@ -10,7 +10,8 @@ from relay.loop.agent import OpenCodeAgent
 from relay.loop.present import Spend, pull_request_body, pull_request_title
 from relay.loop.publish import issue_title
 from relay.loop.steer import run_packet
-from relay.runtime.opencode import SessionEvent, SessionSpec
+from relay.runtime.opencode import SessionEvent
+from relay.runtime.session import SessionSpec
 
 __all__ = ["repo"]
 

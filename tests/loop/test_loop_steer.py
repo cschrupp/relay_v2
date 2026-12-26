@@ -16,7 +16,9 @@ from relay.domain import Accept, MakeRule, Redirect, Reject, parse_rules
 from relay.loop.agent import TurnResult
 from relay.loop.steer import PacketResult, parse_decision, run_packet
 from relay.loop.workspace import WorkspaceError
-from relay.runtime.opencode import OpenCodeError, SessionSpec, Usage
+from relay.runtime.opencode import OpenCodeError
+from relay.runtime.session import SessionSpec
+from relay.runtime.usage import Usage
 
 __all__ = ["repo"]
 

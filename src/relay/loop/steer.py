@@ -66,7 +66,8 @@ from relay.loop.workspace import (
     has_work,
     open_workspace,
 )
-from relay.runtime.opencode import SessionSpec, Usage
+from relay.runtime.session import SessionSpec
+from relay.runtime.usage import Usage
 from relay.store.runs import StoreError
 
 OUTCOMES: dict[str, Outcome] = {

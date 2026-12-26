@@ -26,10 +26,8 @@ The loop sees events in Relay's own vocabulary (`relay.runtime.events`).
 import re
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -48,7 +46,9 @@ from relay.runtime.events import (
     turn_error,
 )
 from relay.runtime.http import SUPPORTED, SUPPORTED_SERIES, OpenCodeApi, OpenCodeError
+from relay.runtime.session import SessionSpec, Silence, no_step_error
 from relay.runtime.sse import parse_sse
+from relay.runtime.usage import Usage, usage_from
 
 DEFAULT_IDLE_CHECK_SECONDS = 30.0
 DEFAULT_AGENT_WAIT_SECONDS = 15.0
@@ -63,86 +63,6 @@ REFUSAL = (
     "Relay runs this session unattended, so nobody can answer. Work without it, or stop and"
     ' state your question in your final reply, on a first line "QUESTION: ...".'
 )
-
-CostSource = Literal["runtime"]
-
-
-@dataclass(frozen=True)
-class SessionSpec:
-    """`token_budget` caps the session's input, output and reasoning tokens, `cost_budget`
-    its cost in US$ (the only cap that counts cache reads and writes); the caller enforces both.
-    """
-
-    directory: Path
-    agent: str
-    provider: str
-    model: str
-    token_budget: int | None = None
-    cost_budget: Decimal | None = None
-
-
-@dataclass(frozen=True)
-class Usage:
-    input_tokens: int
-    output_tokens: int
-    reasoning_tokens: int
-    cache_read_tokens: int
-    cache_write_tokens: int
-    cost_usd: Decimal | None
-    cost_source: CostSource | None
-
-    @property
-    def tokens(self) -> int:
-        """Tokens counted against a budget: input, output and reasoning."""
-        return self.input_tokens + self.output_tokens + self.reasoning_tokens
-
-
-def as_count(value: object) -> int:
-    return int(value) if isinstance(value, int | float) and not isinstance(value, bool) else 0
-
-
-def usage_from(session: dict[str, Any]) -> Usage:
-    """Token usage and the cost OpenCode reports for a session (source "runtime")."""
-    tokens = as_object(session.get("tokens"))
-    cache = as_object(tokens.get("cache"))
-    cost = session.get("cost")
-    reported = isinstance(cost, int | float) and not isinstance(cost, bool) and cost >= 0
-    return Usage(
-        input_tokens=as_count(tokens.get("input")),
-        output_tokens=as_count(tokens.get("output")),
-        reasoning_tokens=as_count(tokens.get("reasoning")),
-        cache_read_tokens=as_count(cache.get("read")),
-        cache_write_tokens=as_count(cache.get("write")),
-        cost_usd=Decimal(str(cost)) if reported else None,
-        cost_source="runtime" if reported else None,
-    )
-
-
-def no_step_error(spec: SessionSpec, error: str | None) -> OpenCodeError:
-    """Explain a turn in which OpenCode never started a model step, with what to check."""
-    model = f"{spec.provider}/{spec.model}"
-    reason = f": {error}" if error else ""
-    return OpenCodeError(
-        f"OpenCode went idle without running a step with {model}{reason}\n"
-        "Check:\n"
-        f'  1. opencode run --model {model} "reply with ok"   (does the model answer?)\n'
-        "  2. restart the server with `opencode serve --print-logs` and read its error\n"
-        f"  3. `opencode models {spec.provider}` lists {spec.model}"
-    )
-
-
-@dataclass
-class Silence:
-    """How long a turn's session has sent no event, and when Relay last checked on it."""
-
-    since: float
-    checked: float
-
-    def reset(self) -> None:
-        self.since = self.checked = time.monotonic()
-
-    def seconds(self) -> float:
-        return time.monotonic() - self.since
 
 
 class OpenCodeClient:
