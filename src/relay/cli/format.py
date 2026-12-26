@@ -1,9 +1,12 @@
 """Human-readable rendering of drift reports and histories."""
 
+from pathlib import Path
+
 from relay.drift.history import DriftHistory
 from relay.drift.hygiene import Hygiene
 from relay.drift.report import DriftReport
 from relay.drift.tidy import TidyAction
+from relay.drift.tidyfiles import FileTidyPlan
 from relay.drift.workspace import Workspace
 
 SHOWN_FUNCTIONS = 10
@@ -121,3 +124,29 @@ def format_tidy(actions: list[TidyAction], prs_known: bool, applying: bool) -> l
         lines.append("Nothing was changed. Remote branches are as of the last fetch;")
         lines.append("--apply fetches first, then deletes only branches that have not moved.")
     return lines
+
+
+def format_tidy_files(plan: FileTidyPlan, include_ignored: bool) -> list[str]:
+    """Render the file tidy plan: one line per folder, then the total."""
+    if not plan.paths:
+        return ["Nothing to tidy."]
+    kind = "untracked files (including ignored)" if include_ignored else "untracked files"
+    lines = [f"Dry run: {len(plan.paths)} {kind} can go"]
+    lines += [
+        f"  {group.files:>6}  {format_size(group.bytes):>10}  {group.folder}"
+        for group in plan.groups
+    ]
+    lines.append(f"Total: {len(plan.paths)} files, {format_size(plan.bytes)}")
+    lines.append("Nothing was changed. --apply archives these files first, then removes them.")
+    return lines
+
+
+def format_tidy_files_applied(
+    plan: FileTidyPlan, repo: Path, archive: Path, removed: int
+) -> list[str]:
+    """Render what `tidy --files --apply` archived and removed, and how to restore it."""
+    return [
+        f"Archived {len(plan.paths)} files ({format_size(plan.bytes)}) to {archive}",
+        f"Removed {len(plan.paths)} files and {removed} empty folders.",
+        f"Restore with: tar -xzf {archive} -C {repo}",
+    ]
