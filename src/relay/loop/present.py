@@ -143,10 +143,13 @@ def pull_request_body(
     reason: str | None,
     total: Spend | None = None,
     attempts: int = 1,
+    needs_reason: bool = False,
 ) -> str:
+    """`needs_reason`: the accepted card had blocking findings or failed checks."""
     issue = f"Closes #{packet.issue}\n\n" if packet.issue else ""
     spent = f"Agent: {total.text()} over {attempts} attempt(s)\n\n" if total else ""
-    accepted = f"\n\nAccepted with blocking findings: {reason}" if reason else ""
+    label = "Accepted with blocking findings or failed checks" if needs_reason else "Accepted"
+    accepted = f"\n\n{label}: {reason}" if reason else ""
     return (
         f"{issue}{packet.goal}\n\nBase: `{base_sha}`\n\n{spent}```\n{card_text}\n```"
         f"{accepted}\n\nOpened by `relay run`."

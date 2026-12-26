@@ -347,9 +347,9 @@ def ask_decision(run: Steering, number: int, shown: Shown) -> Accept | Redirect 
 def conclude(run: Steering, decision: Accept | Reject, shown: Shown, number: int) -> None:
     """Publish an accepted packet, record the outcome and remove the worktree."""
     if isinstance(decision, Accept):
-        total = total_spend(run.result.records)
+        total, needed = total_spend(run.result.records), shown.needs_reason
         body = pull_request_body(
-            run.packet, run.workspace.base_sha, shown.card_text, decision.reason, total, number
+            run.packet, run.result.base_sha, shown.card_text, decision.reason, total, number, needed
         )
         run.result.pull_request = run.publisher.publish(run.workspace, run.result.title, body)
         run.console.show(f"Pull request: {run.result.pull_request}")
