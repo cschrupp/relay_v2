@@ -15,6 +15,8 @@ from relay.cli.format import (
     format_hygiene,
     format_report,
     format_tidy,
+    format_tidy_files,
+    format_tidy_files_applied,
     format_workspace,
 )
 from relay.cli.run_command import add_run_arguments, run_command
@@ -26,6 +28,7 @@ from relay.drift.history import DEFAULT_EVERY, build_history
 from relay.drift.hygiene import DEFAULT_STALE_DAYS, build_hygiene, pull_requests
 from relay.drift.report import DEFAULT_BUDGET, DriftError, DriftReport, build_report
 from relay.drift.tidy import apply_action, plan_tidy, refresh_remotes
+from relay.drift.tidyfiles import TidyError, apply_files, plan_files
 from relay.drift.workspace import build_workspace
 
 
@@ -64,9 +67,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     card = drift_commands.add_parser("card", help="one commit's drift card against a packet")
     add_card_arguments(card)
-    tidy = commands.add_parser("tidy", help="list branches that can be deleted, and why")
+    tidy = commands.add_parser("tidy", help="list branches or untracked files that can go")
     tidy.add_argument("repo", type=Path, help="path to a git repository")
     tidy.add_argument("--apply", action="store_true", help="archive and delete them")
+    tidy.add_argument("--files", action="store_true", help="tidy untracked files, not branches")
+    tidy.add_argument(
+        "--include-ignored", action="store_true", help="with --files, add ignored files"
+    )
     add_stale_days(tidy)
     add_run_arguments(commands.add_parser("run", help="run one work packet and steer it"))
     add_runs_arguments(commands.add_parser("runs", help="recent runs, their cost and steering"))
@@ -109,7 +116,18 @@ def run_report(args: argparse.Namespace) -> str:
     return "\n\n".join(sections)
 
 
+def run_tidy_files(args: argparse.Namespace) -> tuple[str, int]:
+    plan = plan_files(args.repo, args.include_ignored)
+    if not args.apply or not plan.paths:
+        return "\n".join(format_tidy_files(plan, args.include_ignored)), 0
+    archive, kept, removed = apply_files(args.repo, plan, datetime.now(UTC).date())
+    lines = format_tidy_files_applied(plan, args.repo, archive, removed, kept)
+    return "\n".join(lines), 2 if kept else 0
+
+
 def run_tidy(args: argparse.Namespace) -> tuple[str, int]:
+    if args.files:
+        return run_tidy_files(args)
     if args.apply:
         refresh_remotes(args.repo)
     prs = pull_requests(args.repo)
@@ -146,7 +164,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         output, code = run(args)
-    except (GitError, DriftError, RulesError, PacketError) as error:
+    except (GitError, DriftError, TidyError, RulesError, PacketError) as error:
         print(f"relay: {error}", file=sys.stderr)
         return 2
     print(output)
