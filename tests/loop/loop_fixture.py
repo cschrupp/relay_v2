@@ -11,7 +11,8 @@ from relay.domain import LineEstimate, WorkPacket
 from relay.loop.agent import TurnResult
 from relay.loop.steer import AgentSettings, Console
 from relay.loop.workspace import Workspace
-from relay.runtime.opencode import SessionSpec, Usage
+from relay.runtime.session import SessionSpec
+from relay.runtime.usage import Usage
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Fixture",

@@ -5,14 +5,9 @@ import httpx
 import pytest
 from fake_opencode import IDLE, PASSWORD, SESSION, STEP_END, STEP_START, FakeOpenCode
 
-from relay.runtime.opencode import (
-    OpenCodeClient,
-    OpenCodeError,
-    SessionSpec,
-    Usage,
-    error_message,
-    translate,
-)
+from relay.runtime.opencode import OpenCodeClient, OpenCodeError, error_message, translate
+from relay.runtime.session import SessionSpec
+from relay.runtime.usage import Usage
 
 SPEC = SessionSpec(Path("/work/repo"), "implementer", "openrouter", "deepseek/deepseek-v4.1-flash")
 

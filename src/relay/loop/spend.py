@@ -6,7 +6,7 @@ from relay.domain import RunRecord
 from relay.domain.steer import CostSource
 from relay.loop.cascade import AgentSettings
 from relay.loop.present import Spend
-from relay.runtime.opencode import Usage
+from relay.runtime.usage import Usage
 
 
 def spent_since(now: Usage, before: Usage | None) -> Usage:

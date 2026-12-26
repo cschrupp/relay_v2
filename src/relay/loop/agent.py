@@ -15,7 +15,9 @@ from typing import Any, Protocol
 
 from relay.loop.progress import Progress
 from relay.runtime.events import SessionEvent, as_object, error_message
-from relay.runtime.opencode import OpenCodeClient, OpenCodeError, SessionSpec, Usage
+from relay.runtime.opencode import OpenCodeClient, OpenCodeError
+from relay.runtime.session import SessionSpec
+from relay.runtime.usage import Usage
 
 
 @dataclass(frozen=True)

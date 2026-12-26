@@ -17,7 +17,8 @@ from relay.domain import MakeRule
 from relay.loop.record import RunLog, developer_identity, store_path
 from relay.loop.steer import PacketResult, run_packet
 from relay.loop.workspace import WorkspaceError
-from relay.runtime.opencode import OpenCodeError, Usage
+from relay.runtime.opencode import OpenCodeError
+from relay.runtime.usage import Usage
 from relay.store.runs import Developer, RunStore, StoredRun, StoreError
 
 __all__ = ["repo"]

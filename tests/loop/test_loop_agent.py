@@ -6,7 +6,8 @@ import pytest
 from relay.cli.main import main
 from relay.loop.agent import OpenCodeAgent
 from relay.loop.workspace import slug
-from relay.runtime.opencode import SessionEvent, SessionSpec
+from relay.runtime.opencode import SessionEvent
+from relay.runtime.session import SessionSpec
 
 
 class StubClient:

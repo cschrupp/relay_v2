@@ -10,7 +10,8 @@ from fake_opencode import IDLE, SESSION, STEP_START, FakeOpenCode
 
 from relay.loop.agent import OpenCodeAgent
 from relay.loop.progress import Progress
-from relay.runtime.opencode import OpenCodeClient, SessionSpec
+from relay.runtime.opencode import OpenCodeClient
+from relay.runtime.session import SessionSpec
 
 SPEC = SessionSpec(Path("/work/repo"), "implementer", "p", "m")
 
