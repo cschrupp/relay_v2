@@ -26,11 +26,34 @@ review, cheaper models for bounded implementation. It escalates only when the
 drift and acceptance checks say the cheaper result is not good enough, and it
 reports cost per accepted change.
 
-## Status
+## Using it
 
-Nothing in the loop is built yet. This repository starts from the lessons of
-the first attempt, [`cschrupp/relay`](https://github.com/cschrupp/relay), which
-is kept as an archive and as the first test subject for drift detection.
+Relay is a command-line tool. `relay run` needs an
+[OpenCode](https://opencode.ai) server for the agent, and `gh` to open pull
+requests. Install it with the development steps below.
+
+| Command | What it does |
+| --- | --- |
+| `relay run PACKET` | Gives one work packet to the agent, runs the acceptance checks and shows the drift card. You accept, redirect, reject, or make a rule. Accepting opens a pull request. |
+| `relay runs` | Lists recent runs with their outcome, cost and steering time, and the cost per accepted run. |
+| `relay drift card` | Shows one commit's drift card against a packet. |
+| `relay drift report` | Measures a repository's structure at one commit. |
+| `relay drift history` | Finds when each kind of drift first appeared in a repository. |
+| `relay tidy` | Lists old branches or untracked files that can go, and removes them only with `--apply`. |
+
+If an attempt fails its checks, `relay run` retries once and then moves once to a
+stronger model before asking you. `--dry-run` shows the plan without creating
+anything. The packets in [`packets/`](packets/) are real examples.
+
+Once you commit a rule, the agent sees it in later packets. Only rules of the form
+"A must not import B" become automatic checks; Relay tells you when a rule is
+not enforced.
+
+## Background
+
+This repository starts from the lessons of the first attempt,
+[`cschrupp/relay`](https://github.com/cschrupp/relay), which is kept as an archive
+and as the first test subject for drift detection.
 
 See:
 
